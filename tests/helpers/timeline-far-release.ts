@@ -178,6 +178,97 @@ export function farExtents(): Extents {
   };
 }
 
+// The same release with two CRs more, built in part before sessions were kept
+// (`farRecordsWithRunsOnly`):
+//
+//   wave 12  CR-T, twelve days back, no session of any role: the CODER's three
+//            runs over two hours (one failed), the REVIEWER's one run an hour
+//            later; its two cycles; merged.
+//   wave 13  CR-U, six days back: the CODER's one session ($0.60 billed, its
+//            two runs, blocked twice and working again once), and only the
+//            REVIEWER's two runs after it (one failed); its two cycles; merged.
+
+/** CR-T's first run. */
+export const T_0 = T - 12 * DAY + 2 * HOUR;
+/** CR-U's coder begins. */
+export const U_0 = T - 6 * DAY + HOUR;
+
+function bareRun(id: string, role: string, cr: string, at: number, cycleId: number, outcome: RunRec["outcome"] = "passed"): RunRec {
+  return { id, agentId: `${role.toLowerCase()}-${cr.toLowerCase()}`, kind: "test", at, outcome, lane: `role:${role}`, cr, cycleId };
+}
+
+/** CR-T's runs: no session ran them. */
+export function crTRuns(): RunRec[] {
+  return [
+    bareRun("r-t-code-1", "CODER", "CR-T", T_0, 2501),
+    bareRun("r-t-code-2", "CODER", "CR-T", T_0 + HOUR, 2501, "failed"),
+    bareRun("r-t-code-3", "CODER", "CR-T", T_0 + 2 * HOUR, 2501),
+    bareRun("r-t-rev-1", "REVIEWER", "CR-T", T_0 + 3 * HOUR, 2502),
+  ];
+}
+
+/** CR-U's coder's session. */
+export function crUCoder(): SessionRec {
+  return session("s-u-code", "CODER", "CR-U", U_0, U_0 + 2 * HOUR, billed(0.6), 2601);
+}
+
+/** CR-U's runs: the coder's two in its session, the reviewer's two with none. */
+export function crURuns(): RunRec[] {
+  return [
+    ...runsOf(crUCoder(), 2, 0),
+    bareRun("r-u-rev-1", "REVIEWER", "CR-U", U_0 + 3 * HOUR, 2602, "failed"),
+    bareRun("r-u-rev-2", "REVIEWER", "CR-U", U_0 + 4 * HOUR, 2602),
+  ];
+}
+
+export function farRecordsWithRunsOnly(): Records {
+  const r = farRecords();
+  const coder = crUCoder();
+  return {
+    ...r,
+    sessions: [...r.sessions, coder],
+    runs: [...r.runs, ...crTRuns(), ...crURuns()].sort((a, b) => a.at - b.at),
+    states: [
+      { session: coder.id, lane: coder.lane, at: U_0 + 30 * MINUTE, state: "blocked" },
+      { session: coder.id, lane: coder.lane, at: U_0 + 40 * MINUTE, state: "working" },
+      { session: coder.id, lane: coder.lane, at: U_0 + 90 * MINUTE, state: "blocked" },
+    ],
+    cycles: [
+      ...r.cycles,
+      { cycleId: 2501, planId: 250, cr: "CR-T", kind: "red-green", label: "T built", startedAt: T_0 - 10 * MINUTE, endedAt: T_0 + 2 * HOUR },
+      { cycleId: 2502, planId: 250, cr: "CR-T", kind: "verify", label: "T reviewed", startedAt: T_0 + 150 * MINUTE, endedAt: T_0 + 3 * HOUR },
+      { cycleId: 2601, planId: 260, cr: "CR-U", kind: "red-green", label: "U built", startedAt: U_0, endedAt: U_0 + 2 * HOUR },
+      { cycleId: 2602, planId: 260, cr: "CR-U", kind: "verify", label: "U reviewed", startedAt: U_0 + 150 * MINUTE, endedAt: U_0 + 4 * HOUR },
+    ],
+    merges: [
+      ...r.merges,
+      { cr: "CR-T", planId: 250, commit: "t5t5t5t", at: T_0 + 4 * HOUR },
+      { cr: "CR-U", planId: 260, commit: "u6u6u6u", at: U_0 + 5 * HOUR },
+    ].sort((a, b) => a.at - b.at),
+  };
+}
+
+export function farExtentsWithRunsOnly(): Extents {
+  const e = farExtents();
+  return {
+    ...e,
+    "cr:CR-T": { first: T_0 - 10 * MINUTE, last: T_0 + 4 * HOUR },
+    "cr:CR-U": { first: U_0, last: U_0 + 5 * HOUR },
+    "release:1.1.0/wave:12": { first: P0, last: T_0 + 4 * HOUR },
+    "release:1.1.0/wave:13": { first: U_0, last: LAST },
+  };
+}
+
+/** The queue rows of the release with CR-T and CR-U: [cr, wave]. */
+export const FAR_QUEUE_WITH_RUNS_ONLY: ReadonlyArray<readonly [string, string]> = [
+  ["CR-P", "12"],
+  ["CR-Q", "12"],
+  ["CR-T", "12"],
+  ["CR-U", "13"],
+  ["CR-R", "13"],
+  ["CR-S", "13"],
+];
+
 /** The queue rows of the far release, every CR merged: [cr, wave]. */
 export const FAR_QUEUE: ReadonlyArray<readonly [string, string]> = [
   ["CR-P", "12"],
