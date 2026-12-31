@@ -1235,7 +1235,7 @@ def _run_tier_place(args, tier):
             _axi().declared_tier_surface_line(surface, tier))
         refusal.help.insert(
             1, f"or add {_TIER_PLACES[tier]}/Makefile with a `junit` target, "
-               f"the {tier} tests' own place, then re-run `{tier}`; or name "
+               f"the {tier} tests' own place, then send this call again; or name "
                f"another directory with --dir")
         raise refusal
     # The run's stream key is `<dir>/<target>`, so the resolved place rides

@@ -674,7 +674,8 @@ def asked_gate_scope_statement(*, declared, project_dir, graph=None,
             f"{GATE_SCOPE_TABLE} table, and it declares none; refused before "
             f"anything ran",
             [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
-             f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
+             f"or drop {GATE_SCOPE_FLAG} to run the full gate: pre-merge-gate --agent "
+             f"<agentId>"])
     return _scope_statement(declaration, declared, project_dir, graph, stack,
                             upstream)
 

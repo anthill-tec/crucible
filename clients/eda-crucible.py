@@ -2857,8 +2857,10 @@ def cmd_test(args):
             verb, project_dir, agent,
             "test runs the paths or node ids --tests names, and none was given; "
             "nothing was run",
-            [f"name them: test --tests <path or node id> …, or run a tier verb "
-             f"({', '.join(_entry_tiers())}, regression)"])
+            ["name them: test --tests <path-or-node-id> …",
+             "or run a tier verb: " + ", ".join(f"`{tier} --agent <agentId>`" for tier in
+                                               (*_entry_tiers(), "regression")),
+             "scope — what the scoped gate would run"])
     return _run_selection(verb, args, args.tests, None)
 
 

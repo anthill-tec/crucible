@@ -50,7 +50,9 @@ only addresses are said as commands.
 It imports only the standard library.
 """
 
+import argparse
 import json
+import os
 import re
 import shlex
 import sys
@@ -62,6 +64,15 @@ _core: typing.Any = None
 
 # ── The chain ───────────────────────────────────────────────────────────────
 
+#: The project on the board, found or created by its token, with all that
+#: `project-create` needs, its key written to `.env` so the next call finds it.
+PROJECT_CREATE_COMMAND = ("project-create --project-dir <dir> --name <name> --token <token> "
+                          "--agent <agentId> --write-env")
+
+#: A provider plan's window, with the figures only its reader knows.
+QUOTA_LINE = ("quota --provider <provider> --plan <plan> --window <window> --used-percent "
+              "<percent> --resets-at <ms> — a provider plan's window, as read")
+
 #: For each verb, the lines its answer adds after the verb's own help, in
 #: the order they are offered; the first `MAX_ADDED` the client has are
 #: printed. A line is a command, then ` — ` and the few words that say when.
@@ -72,10 +83,12 @@ NEXT_STEPS = {
     # `_crucible_caller.py`.)
     "register": ("check --agent <agentId> — check the code before a run",),
     "check": ("unit --agent <agentId> — the unit tier",
-              "scope — what the scoped gate would run"),
+              "scope — what the scoped gate would run",
+              "regression --agent <agentId> — the whole suite"),
     "lint": ("scope — what the scoped gate would run",),
     "test": ("unit --agent <agentId> — the unit tier",
-             "run <event> — the run as the board filed it"),
+             "run <event> — the run as the board filed it",
+             "regression --agent <agentId> — the whole suite"),
     "unit": ("integration --agent <agentId> — the integration tier",
              "module --agent <agentId> — a declared module's suites"),
     "module": ("e2e --agent <agentId> — the end-to-end tier",
@@ -114,15 +127,15 @@ NEXT_STEPS = {
                 "release-notes --release <release> — a release's notes"),
     "landings": ("project-meta — the project's facts",
                  "activity — who did what, by CR, release or wave"),
-    "activity": ("quota — a provider plan's windows, as reported",
+    "activity": (QUOTA_LINE,
                  "orchestrator-event --agent <agentId> --type <type> --text <text> "
                  "— a decision or an event to record"),
-    "project-meta": ("project-create --project-dir <dir> — the project on the "
+    "project-meta": (f"{PROJECT_CREATE_COMMAND} — the project on the "
                      "board, found or created by its token",
                      "plans — the open plans"),
     "quota": ("orchestrator-event --agent <agentId> --type <type> --text <text> "
               "— a decision or an event to record",),
-    "orchestrator-event": ("quota — a provider plan's windows, as reported",),
+    "orchestrator-event": (QUOTA_LINE,),
     "scope": ("pre-merge-gate --scope --agent <agentId> — the gate scoped by the change",),
     # an orchestrator with nothing under way: the queue, the release, a CR
     "next": ("release-propose --label <label> --target <date> — a release to plan",
@@ -133,16 +146,17 @@ NEXT_STEPS = {
               "runs --cycle <id> — the runs filed"),
     "cr-plan": ("plan-file --cr <cr> --cycle <label> --cycle-kind red-green — "
                 "its plan",
-                "cr-depends --cr <cr> — what it waits on"),
+                "cr-depends --cr <cr> --on <a,b,c> — what it waits on"),
     "cr-depends": ("cr-supersede --cr <cr> --by <cr> — when another CR replaces it",
                    "cr-void --cr <cr> --reason <reason> — only when it will never "
                    "be done"),
     "cr-supersede": ("queue — the CRs filed and their order",),
     "cr-void": ("queue — the CRs filed and their order",),
-    "plan-file": ("cr-depends --cr <cr> — what it waits on",
+    "plan-file": ("cr-depends --cr <cr> --on <a,b,c> — what it waits on",
                   "plans — the open plans"),
     "plan-backfill": ("plans — the open plans",),
-    "wave-sequence": ("cr-plan --cr <cr> — a CR into the wave",),
+    "wave-sequence": ("cr-plan --cr <cr> --release <release> --wave <wave> --title <title> "
+                      "— a CR into the wave",),
     # an orchestrator with a cycle active: its end, a cycle added or skipped,
     # a pause, the gate and what follows it, the CR's close
     "cycle-activate": ("register --agent <agentId> --role <role> --cycle <id> — "
@@ -211,19 +225,13 @@ REFUSAL_READS = {
 
 #: What a board refused for want of the project names: the project, created.
 #: Any other read or write of the same board is refused for the same reason.
-UNKNOWN_PROJECT_LINE = ("project-create --project-dir <dir> — the project on "
-                        "the board, by its token")
+UNKNOWN_PROJECT_LINE = f"{PROJECT_CREATE_COMMAND} — the project on the board, by its token"
 
 _UNKNOWN_PROJECT = re.compile(r"\bunknown project\b", re.I)
 
 #: The chain lines that hold only once a gate passed: left out of the answer
 #: of a gate that ran and failed.
 _AFTER_A_PASS = frozenset({"cr-close"})
-
-#: The chain lines whose `--agent` is the caller's own, filled from the call
-#: when the answer does not hold it: `{verb answering: {verb of the line}}`.
-#: The caller is the one who runs them.
-_CALLERS_OWN_AGENT = {"cycle-done": frozenset({"pre-merge-gate"})}
 
 #: How many lines the chain adds to one answer, at most.
 MAX_ADDED = 2
@@ -406,7 +414,7 @@ ADDRESS_COMMANDS = (
     (re.compile(r"plans/<planId>\s*\{\s*status\s*:\s*\"?closed"),
      "cr-close --commit <sha> — close the open plan first"),
     (re.compile(r"POST\s+/api/v2/projects\s*\{"),
-     "project-create --project-dir <dir> — the project on the board, by its token"),
+     UNKNOWN_PROJECT_LINE),
 )
 
 
@@ -499,9 +507,9 @@ def _fill(word, kind, held, given):
     if not value:
         return word
     value = str(value)
-    if _PLACEHOLDER.fullmatch(word):
+    if _PLACEHOLDER.fullmatch(word) and not _PLACEHOLDER.fullmatch(value):
         # A value that is not one plain word is quoted, so the line runs as
-        # it stands.
+        # it stands; a placeholder stands as one.
         value = shell_word(value)
     return _PLACEHOLDER.sub(lambda _m: value, word, count=1)
 
@@ -517,10 +525,11 @@ def _filled_option(flag, word, kind, held, given):
 
 def fix_command(text, verbs, held, call_options, own=True):
     """`text`, which begins with a command of `verbs`, with what the answer
-    holds filled in, the options it requires added and, in a line of this
-    module's own (`own`), the flags its verb does not take left out; the
-    prose after the command as it was. A line the verb or the board wrote
-    keeps every word it was given, its placeholders filled."""
+    holds filled in, the options it requires added and what the board needs
+    of it (`_board_needs`), and, in a line of this module's own (`own`), the
+    flags its verb does not take left out; the prose after the command as it
+    was. A line the verb or the board wrote keeps every word it was given,
+    its placeholders filled."""
     words = _shell_words(text)
     verb = words[0]
     subparser = verbs.get(verb)
@@ -568,9 +577,11 @@ def fix_command(text, verbs, held, call_options, own=True):
             break
         i += 1
     rest = words[i:]
-    if i == 1 and rest and rest[0]:
-        # Words after a verb that are neither its options nor its arguments:
-        # prose ("check the Crucible server ..."), never a command to complete.
+    if rest and rest[0] and not any(w.startswith("--") or _PLACEHOLDER.search(w)
+                                    for w in words[1:i]):
+        # Words follow a verb that carries no option and no placeholder:
+        # prose ("check the Crucible server ...", "cycle-skip is ..."),
+        # never a command to complete.
         return text
     given = {w.split("=", 1)[0] for w in kept[1:] if w.startswith("--")}
     if "--help" in given:
@@ -584,12 +595,40 @@ def fix_command(text, verbs, held, call_options, own=True):
             kept += _filled_option(flag, placeholder, slot_kind(verb, flag), held,
                                    call_options.get(flag) if flag in _FROM_THE_CALL
                                    else None)
+            given.add(flag)
+    for flag, value in _board_needs(verb, subparser, given):
+        kept += _filled_option(flag, value, slot_kind(verb, flag), held, None)
     return " ".join(kept + rest)
+
+
+#: What the board needs of a verb that its parser does not require:
+#: `{verb: ((the flags, any one of which will do), the value a line gives)}`.
+BOARD_NEEDS = {
+    "plan-file": (("--cycle-kind",), "red-green"),
+    "activity": (("--cr", "--release"), "<cr>"),
+}
+
+
+def _board_needs(verb, subparser, given):
+    """`[(flag, value)]` a line of `verb` adds to what it `given`, beyond
+    its parser's required options: what the board needs (`BOARD_NEEDS`),
+    and the caller's `--agent` wherever the verb takes one (a session named
+    by its id needs none)."""
+    needs = []
+    flags, value = BOARD_NEEDS.get(verb, ((), None))
+    if flags and not given.intersection(flags):
+        needs.append((flags[0], value))
+    takes_agent = "--agent" in subparser._option_string_actions
+    if takes_agent and "--agent" not in given and not (
+            verb in _SESSION_COMMANDS and "--session" in given):
+        needs.append(("--agent", "<agentId>"))
+    return needs
 
 
 def _shell_words(text):
     """`text` split at each space, as written, a quoted part of a word kept
-    whole with its spaces: a value `shell_word` quoted stays one word."""
+    whole with its spaces: a value `shell_word` quoted stays one word, and
+    so does a placeholder of several words (`<path or id>`)."""
     words, word, quote = [], "", None
     for ch in text:
         if ch == " " and quote is None:
@@ -599,8 +638,9 @@ def _shell_words(text):
         word += ch
         if ch == quote:
             quote = None
-        elif quote is None and ch in "'\"":
-            quote = ch
+        elif quote is None and (ch in "'\"" or (ch == "<" and word == "<"
+                                                  and ">" in text)):
+            quote = ">" if ch == "<" else ch
     return [*words, word]
 
 
@@ -803,7 +843,11 @@ def chain_lines(verb, axi, verbs, present, called):
     A refusal gains none (`refused`); an answer that filed and failed keeps
     them, less those that hold only once a gate passed (`_AFTER_A_PASS`).
     `cycle-done` with a later cycle still to run gains none: what follows it
-    is that cycle."""
+    is that cycle. A tier the project declares no target for is left out,
+    but in `scope`'s answer, which names every tier (`_tiers_line`)."""
+    if verb == "scope" and refused(axi):
+        # A project that cannot be scoped still has its tiers.
+        return [line for line in [_tiers_line(verbs)] if line]
     if verb in _NO_CHAIN or refused(axi):
         return []
     held = held_values(axi)
@@ -818,13 +862,28 @@ def chain_lines(verb, axi, verbs, present, called):
         if not words or words[0] not in verbs or words[0] in named or (
                 words[0] == verb and line not in same_verb):
             continue
-        if axi.get("ok") is False and words[0] in _AFTER_A_PASS:
+        if (axi.get("ok") is False and words[0] in _AFTER_A_PASS) or \
+                _undeclared_tier(line, verbs):
             continue
         added.append(line)
         named.add(words[0])
         if len(added) >= MAX_ADDED:
             break
+    if verb == "scope" and len(added) < MAX_ADDED and _tiers_line(verbs):
+        added.append(_tiers_line(verbs))
     return added
+
+
+def _tiers_line(verbs):
+    """One line naming each tier the client has, whatever the project
+    declares: where each is found, its run refused until its target is
+    declared. None for a client with no tiers."""
+    tiers = [tier for tier in (_core.TIER_MEANINGS if _core is not None else ())
+             if tier in verbs]
+    if not tiers:
+        return None
+    return ("a tier by itself, where its target is declared: "
+            + ", ".join(f"`{tier} --agent <agentId>`" for tier in tiers))
 
 
 def _offered(verb, axi, called):
@@ -865,11 +924,13 @@ def refusal_read(axi, verbs, called):
 def _chains(axi, verbs, told, called):
     """True when the chain is added to this answer: the client's verbs are
     known, the board was reached, `--fields` did not narrow `help` away, and
-    the command line was not refused as wrong by the parser."""
+    the command line was not refused as wrong by the parser or its
+    declaration, but `scope`'s: a project that cannot be scoped still has
+    its tiers."""
     narrowed = "help" not in axi and any(
         word == "--fields" or word.startswith("--fields=") for word in called)
     return bool(verbs) and not any(word in told for word in _UNREACHED) and not (
-        narrowed or _USAGE_REFUSED)
+        narrowed or (_USAGE_REFUSED and called[:1] != ["scope"]))
 
 
 def completed_lines(axi, verbs, called):
@@ -896,7 +957,8 @@ def completed_lines(axi, verbs, called):
     if not verbs:
         return lines
     fixed = _filled(lines, own, verb, axi, verbs, called)
-    lines = [line for line, mine in fixed if not (mine and repeats_call(line, called))]
+    lines = [line for line, mine in fixed if not (mine and repeats_call(line, called))
+             and (verb == "scope" or refused(axi) or not _undeclared_tier(line, verbs))]
     if not lines and "help" in axi and verbs.get(str(axi.get("verb"))) is not None:
         lines = [f"{axi.get('verb')} --help"]
     return _without_session_reports(lines)
@@ -905,6 +967,38 @@ def completed_lines(axi, verbs, called):
 #: The commands that report a session, which no answer names when a
 #: dispatcher reports it.
 _SESSION_COMMANDS = ("session-start", "session-state", "session-spend", "session-end")
+
+
+def _undeclared_tier(line, verbs):
+    """True when `line` names a tier the project declares no target for: its
+    run would be refused as undeclared. The declaration is read as the run
+    reads it, from the tier verb's defaults and the call's project folder."""
+    words = _head_words(line)
+    subparser = verbs.get(words[0]) if words else None
+    if subparser is None or _core is None:
+        return False
+    surface = subparser._defaults.get("tier_surface")
+    if surface is None:
+        return False
+    # A tier its client wires runs without a declaration; one it does not is
+    # the declared run's (`declared_tier_run`), which reads it first.
+    unwired = getattr(subparser._defaults.get("func"), "__name__", "") == "_run_declared_tier"
+    if surface.runnable is None and not unwired:
+        return False
+    args = _core._CALLER.called_args()
+    tier_args = argparse.Namespace(**{a.dest: a.default for a in subparser._actions
+                                      if a.dest != "help"})
+    tier_args.project_dir = getattr(args, "project_dir", None)
+    try:
+        if surface.runnable is not None:
+            return words[0] not in surface.runnable(tier_args)
+        # The suites the project declares, as the gate reads them: no request.
+        declared = surface.suites(tier_args, surface) if surface.suites else ()
+        target = _core.declared_target_name(surface, words[0])
+        return not any(str(entry[0]) in (target, words[0])
+                       or str(entry[0]).startswith(f"{target}/") for entry in declared or ())
+    except Exception:  # noqa: BLE001 — a declaration its run would refuse is not offered
+        return True
 
 
 def _home_due(verb, axi, called):
@@ -926,16 +1020,51 @@ def _without_session_reports(lines):
 
 def _filled(lines, own, verb, axi, verbs, called):
     """`[(line filled in, line is the module's own)]` for `lines`. A line
-    of `_CALLERS_OWN_AGENT` takes the call's `--agent` when the answer holds
-    none."""
+    takes the call's `--agent` when the answer holds none; a command that is
+    the orchestrator's, offered to an agent of another role, takes the
+    orchestrator's (`orchestrator_for`) and says whose it is."""
     held, options = held_values(axi), call_options(called)
     callers = {**held, "agent": held.get("agent") or options.get("--agent")}
-    mine = _CALLERS_OWN_AGENT.get(verb, frozenset())
-    return [(fix_line(line, verbs,
-                      callers if line in own and _head_words(line)[:1]
-                      and _head_words(line)[0] in mine else held,
-                      options, line in own), line in own)
-            for line in lines]
+    orchestrator = orchestrator_for(verb, options) if callers["agent"] else None
+    filled = []
+    for line in lines:
+        mine, values = line in own, callers
+        if orchestrator and _head_words(line)[:1] and \
+                _head_words(line)[0] in _ORCHESTRATOR_CALLS:
+            values = {**callers, "agent": orchestrator}
+            line = _said_to_be_the_orchestrators(line)
+        filled.append((fix_line(line, verbs, values, options, mine), mine))
+    return filled
+
+
+#: The variable that names the project's orchestrator by its agent id.
+ORCHESTRATOR_VARIABLE = "WORKFLOW_ORCHESTRATOR"
+
+
+def orchestrator_for(verb, options):
+    """The `--agent` of an orchestrator's command in the answer to `verb`:
+    None (the caller's own) when the caller acts as the orchestrator or the
+    board holds no role for it; for an agent of another role, the
+    orchestrator's id (`WORKFLOW_ORCHESTRATOR`), or `<orchestrator>` where
+    it is not set. The role is what the call or the reads it made already
+    hold: its `--role`, its session, its registration."""
+    role = options.get("--role") or (
+        (_core._CALLER._registered_role(_core.preflight_agents, options.get("--agent"))
+         or _core._CALLER.caller_role(verb)) if _core is not None else None)
+    # Who calls an orchestrator's verb, or reports its plan's quota, acts as
+    # the orchestrator: its own id runs as printed.
+    if verb in _ORCHESTRATOR_CALLS or verb == "quota" or role in (None, "ORCHESTRATOR"):
+        # A caller the board holds no role for may be the orchestrator: its
+        # own id runs as printed if it is, and is refused if it is not.
+        return None
+    return os.environ.get(ORCHESTRATOR_VARIABLE, "").strip() or "<orchestrator>"
+
+
+def _said_to_be_the_orchestrators(line):
+    head, dash, tail = line.partition(" — ")
+    if "orchestrator" in tail.lower():
+        return line
+    return f"{head} — the orchestrator's" + (f": {tail}" if dash else "")
 
 
 # ── What helps after a failure ─────────────────────────────────────────────
@@ -986,11 +1115,14 @@ def after_a_failure(axi, word, classes, argv=None):
     if axi.get("ok") is not False or not classes or (
             word == "yes" and not answered & set(classes)):
         return axi
+    failed = [cls for cls in classes if cls != "stored"]
+    if not failed:
+        # Every request was answered and kept: the refusal is the client's own.
+        return axi
     verbs = _CLIENT_VERBS or {}
     called = call_words(sys.argv[1:] if argv is None else list(argv))
     verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
     lines = [str(line) for line in axi.get("help") or [] if not _CHECK_IT_RUNS.search(str(line))]
-    failed = [cls for cls in classes if cls != "stored"]
     if word == "check":
         first = UNSHOWN_LINE if verb in UNSHOWN_WRITES else LOST_WRITE_READS.get(verb)
         if first and first != UNSHOWN_LINE:
@@ -1024,8 +1156,9 @@ def _lost_write_read(line, axi, verbs, called):
     """The read `line`, its ids filled in from the answer, the call and the
     cycle the board holds the run's agent bound to."""
     held, options = held_values(axi), call_options(called)
-    bound = getattr(_core, "bound_cycle_id", None) if _core is not None else None
-    held = {**held, "agent": held.get("agent") or options.get("--agent"),
+    agent = held.get("agent") or options.get("--agent")
+    bound = _core._bound_cycle_id(_core.preflight_agents, agent)[1] if _core else None
+    held = {**held, "agent": agent,
             "active-cycle": held.get("active-cycle") or options.get("--cycle") or bound}
     if _head_words(line)[0] == "--agent":
         agent = held.get("agent")

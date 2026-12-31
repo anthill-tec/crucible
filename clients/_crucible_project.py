@@ -357,7 +357,22 @@ def cmd_project_create(args, project_dir, ops):
             fields["envWritten"] = _env_written(args, root, key)
         return _emit_project_create(ops, fields, agent_id, stop)
     fields["envWritten"] = _env_written(args, root, key)
-    return _emit_project_create(ops, fields, agent_id)
+    return _emit_project_create(ops, fields, agent_id, again=_with_write_env(args, root))
+
+
+def _with_write_env(args, root):
+    """The same call with `--write-env`, its values as given, when this one
+    did not ask for the `.env`: until the key is in it, no other call finds
+    the project."""
+    if args.write_env:
+        return None
+    option = _core._NEXT.shell_option
+    given = [option("--project-dir", root)] + [
+        option(flag, value) if value else f"{flag} <{flag[2:]}>"
+        for flag, value in (("--name", args.name), ("--token", args.token),
+                            ("--agent", args.agent))]
+    return (f"{PROJECT_CREATE_VERB} {' '.join(given)} --write-env — the same call, "
+            f"its key written to .env")
 
 def _settle_project(args, root, ops, fields):
     """Refuse the arguments, then find the project by the `.env` key or
@@ -533,16 +548,17 @@ def _env_written(args, root, key):
         return "not-asked"
     return write_env_project_key(root, key)
 
-def _emit_project_create(ops, fields, agent_id, stop=None):
+def _emit_project_create(ops, fields, agent_id, stop=None, again=None):
     """Emit the verb's envelope and answer its exit code. The context is
-    built from the key once one is known, and is empty before."""
+    built from the key once one is known, and is empty before. A success
+    offers `again` first, when given."""
     key = fields["projectKey"]
     context = _core.axi_context(key, agent_id=agent_id) if key else {}
     ok = stop is None
     result = dict(fields)
     warnings = []
     if stop is None:
-        result["help"] = list(_core.HELP_STEPS[PROJECT_CREATE_VERB])
+        result["help"] = ([again] if again else []) + list(_core.HELP_STEPS[PROJECT_CREATE_VERB])
     else:
         result["error"] = stop.detail
         result["help"] = stop.help
@@ -863,7 +879,8 @@ def cmd_activity(args, project_dir, ops):
     total = len(read.get("crs") or [])
     cut_per_cr_lists(null_unknown_figures(read), full=bool(getattr(args, "full", False)))
     scope_flags = " ".join(f"--{name} {value}" for name, value in query.items() if name != "by")
-    help_steps = [f"activity {scope_flags} --by role|harness|provider|model",
+    help_steps = [f"activity {scope_flags} --by <by> — grouped by role, harness, provider "
+                  "or model",
                   f"activity {scope_flags} --full — every CR of the per-CR lists"]
     emit(ACTIVITY_VERB, True,
          {**read, "totalCount": total, "help": help_steps},

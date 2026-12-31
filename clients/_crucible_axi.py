@@ -687,7 +687,7 @@ HARMLESS_WRITES = ("/api/v2/agents/heartbeat",)
 _sent = []
 _recording = True
 last_answer_date = None  # `Date` of the board's last answer
-bound_cycle_id = None  # the cycle the board holds a run's agent bound to
+preflight_agents = None  # the agents a run's pre-flight read: its binding, its role
 
 
 def _class_of_status(status):
@@ -724,9 +724,9 @@ def unrecorded_requests():
 
 def forget_requests():
     """Clear the notes: once per verb dispatch, and at each exit."""
-    global _unfiled_reports, bound_cycle_id
+    global _unfiled_reports, preflight_agents
     del _sent[:]
-    _unfiled_reports = bound_cycle_id = None
+    _unfiled_reports = preflight_agents = None
 
 
 #: `(agent, folder)` of the reports a run's filing failed to file, or None.
@@ -2248,16 +2248,15 @@ def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
             return []
         if isinstance(context, dict) and context.get("cycleId") is not None:
             return []
-        resp = get(f"/api/v2/agents?project={project_key}",
-                   timeout=PREFLIGHT_TIMEOUT_S)
+        global preflight_agents
+        resp = preflight_agents = get(f"/api/v2/agents?project={project_key}",
+                                      timeout=PREFLIGHT_TIMEOUT_S)
         if release:
             note = release_run_note(release)
             print(f"[crucible] NOTE: {note['code']} — {note['detail']}",
                   file=stream if stream is not None else sys.stderr)
             return [note]
-        global bound_cycle_id
         known, bound = _bound_cycle_id(resp, agent_id)
-        bound_cycle_id = bound
         if bound is not None or not (known or _answered_agent_list(resp)):
             return []
         active = _active_cycle_ids(get, project_key)
@@ -2728,10 +2727,10 @@ def tier_run_undeclared_help(tier, declared, surface):
     names is that stack's own fact and is stated by that client, exactly as
     `TierVerb.runs` already is."""
     runnable = ", ".join(declared) if declared else "none yet"
-    return [f"declare this stack's {tier} target — {surface} — then re-run "
-            f"`{tier}`",
+    return [f"declare this stack's {tier} target — {surface} — then send this "
+            f"call again",
             f"tier verbs this client runs today: {runnable}",
-            f"`{tier}` never falls back to another target: a run that widened "
+            f"the {tier} verb never falls back to another target: a run that widened "
             f"to the whole suite would report a tier it did not perform"]
 
 
@@ -7374,7 +7373,8 @@ def add_tier_verbs(sub, funcs, *, declares, parents=(), add_args=()):
             adder(tp)
         add_hermetic_arg(tp)
         tp.set_defaults(func=(wired.func if wired is not None
-                              else declared_tier_run(tier, funcs, declares)))
+                              else declared_tier_run(tier, funcs, declares)),
+                        tier_surface=declares)  # what a line naming it asks
 
 
 def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,

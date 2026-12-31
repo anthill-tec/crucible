@@ -121,10 +121,32 @@ _READING = None
 _HOME_AGENT = None
 
 
+#: The parsed arguments of the call being answered, or None.
+_ARGS = None
+
+
 def forget():
     """A new call: nothing read yet."""
     global _READING
     _READING = None
+
+
+def called_args():
+    """The parsed arguments of the call being answered, or None."""
+    return _ARGS
+
+
+def caller_role(verb):
+    """The role the caller of `verb` works in, as the board holds it: its
+    session's, else its registration's; None when the board was not asked
+    or could not say."""
+    reading = _reading_for(verb)
+    if reading is None:
+        return None
+    session = reading.session
+    if isinstance(session, dict):
+        return "ORCHESTRATOR" if _orchestrators(session) else session.get("role")
+    return reading.role
 
 
 def note_home_agent(agent):
@@ -156,7 +178,9 @@ def read_caller(args, project_key_fn):
     """Read the newest session of the agent `args` names, when the answer
     will print something from it; keep what the board said for this call.
     Never raises, prints nothing."""
+    global _ARGS
     forget()
+    _ARGS = args
     verb = getattr(args, "cmd", None)
     agent = getattr(args, "agent", None)
     if not isinstance(agent, str) or not agent.strip() or verb in _NEVER_READ:

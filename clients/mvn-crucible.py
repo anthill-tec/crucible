@@ -1515,6 +1515,14 @@ def cmd_compile(args):
     sys.stderr.write(output)
     print(f"[compile] mvn exit={result.returncode}", file=sys.stderr)
     if not args.agent:
+        # Nothing is filed without an agent; the build's outcome still
+        # answers in an envelope, as every verb does.
+        ok = result.returncode == 0
+        _emit_axi("compile", ok,
+                  {"exit": result.returncode,
+                   "help": ["compile --agent <agentId> — the build filed on the board"]},
+                  _axi_context(project_dir), list(preflight_warnings),
+                  f"compile: ok={ok} exit={result.returncode}")
         return result.returncode
     resp = _file_compile(project_dir, args.agent, output,
                          context=_axi().cycle_context(_run_context(), cycle))
