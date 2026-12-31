@@ -568,6 +568,10 @@ def fix_command(text, verbs, held, call_options, own=True):
             break
         i += 1
     rest = words[i:]
+    if i == 1 and rest and rest[0]:
+        # Words after a verb that are neither its options nor its arguments:
+        # prose ("check the Crucible server ..."), never a command to complete.
+        return text
     given = {w.split("=", 1)[0] for w in kept[1:] if w.startswith("--")}
     if "--help" in given:
         # `<verb> --help` reads the verb's help: it requires nothing.
@@ -932,6 +936,103 @@ def _filled(lines, own, verb, axi, verbs, called):
                       and _head_words(line)[0] in mine else held,
                       options, line in own), line in own)
             for line in lines]
+
+
+# ── What helps after a failure ─────────────────────────────────────────────
+#
+# The one place that decides it, from what the transport saw of the call's
+# requests (`resend` and the class of each): "check the Crucible server is
+# running" only when the board was never reached; busy, the same call again;
+# refused with no help of the board's, a read or the verb's `--help`; sent
+# with no answer, first the read that shows whether it was stored.
+
+#: A line telling its reader to check whether the board runs.
+_CHECK_IT_RUNS = re.compile(r"\bcheck (?:that )?the (?:Crucible server|board) is "
+                            r"(?:running|reachable)", re.I)
+
+#: The home view given the caller's id: its `caller` shows the session.
+_HOME_READ = "--agent <agentId> — the home view: its caller shows the session, if this was stored"
+_PLANS_READ = "plans — the open plans and their cycles: this change shows there if it was stored"
+_LANDINGS_READ = "landings — what landed: this shows there if it was stored"
+_RUNS_READ = "runs --cycle <id> — the runs filed: this one shows there if it was stored"
+
+#: The read whose answer shows whether a write whose answer was lost was
+#: stored, by the verb that wrote. Each was tried on a real board.
+LOST_WRITE_READS = {
+    **dict.fromkeys(("session-start", "session-state", "session-spend", "session-end"),
+                    _HOME_READ),
+    **dict.fromkeys(("plan-file", "cycle-activate", "cycle-done", "cycle-add",
+                     "cycle-skip"), _PLANS_READ),
+    "cr-close": _LANDINGS_READ,
+    "milestone": _LANDINGS_READ,
+    "release-start": "history — the releases: this one reads as started if it was stored",
+    "project-meta": "project-meta — the project's facts: this one shows if it was stored",
+    **dict.fromkeys(("test", "auto-ingest", "ingest", "unit", "integration", "module",
+                     "e2e", "bdd", "regression"), _RUNS_READ),
+}
+
+#: The writes no command shows stored, and what the answer says instead.
+UNSHOWN_WRITES = ("orchestrator-event", "release-propose", "gate-report")
+UNSHOWN_LINE = ("no command shows whether this was stored: look for it on the "
+                "project's page of the board before sending it again")
+
+
+def after_a_failure(axi, word, classes, argv=None):
+    """`axi`, a refused answer whose call is `word` to send again
+    (`resend`), its `help` saying what helps, from `classes`: what the
+    transport saw of each of the call's requests. An answer that is not
+    refused, or whose board was never reached, is as it was."""
+    answered = {"stored", "refused", "busy"}
+    if axi.get("ok") is not False or not classes or (
+            word == "yes" and not answered & set(classes)):
+        return axi
+    verbs = _CLIENT_VERBS or {}
+    called = call_words(sys.argv[1:] if argv is None else list(argv))
+    verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
+    lines = [str(line) for line in axi.get("help") or [] if not _CHECK_IT_RUNS.search(str(line))]
+    failed = [cls for cls in classes if cls != "stored"]
+    if word == "check":
+        first = UNSHOWN_LINE if verb in UNSHOWN_WRITES else LOST_WRITE_READS.get(verb)
+        if first and first != UNSHOWN_LINE:
+            first = _lost_write_read(first, axi, verbs, called)
+        lines = [first, *lines] if first else lines
+    elif failed and failed[-1] == "busy":
+        lines = [BUSY_LINE]
+    if not any(_names_command(line, verbs) for line in lines) \
+            and word != "check" and failed[-1:] != ["busy"]:
+        lines += [line for line in [refusal_read(axi, verbs, called)] if line]
+    if "help" in axi:
+        return {**axi, "help": _without_session_reports(lines)}
+    result = {}
+    for key, value in axi.items():
+        if key == "context" and lines:
+            result["help"] = _without_session_reports(lines)
+        result[key] = value
+    return result
+
+
+def _names_command(line, verbs):
+    """True when `line` begins with a command of `verbs`, not with words
+    that only begin with one of its verbs ("check the .env ...")."""
+    words = _head_words(line)
+    return bool(words) and words[0] in verbs and (
+        len(words) == 1 or words[1].startswith("-")
+        or (verbs[words[0]] is not None and bool(_positionals(verbs[words[0]]))))
+
+
+def _lost_write_read(line, axi, verbs, called):
+    """The read `line`, its ids filled in from the answer, the call and the
+    cycle the board holds the run's agent bound to."""
+    held, options = held_values(axi), call_options(called)
+    bound = getattr(_core, "bound_cycle_id", None) if _core is not None else None
+    held = {**held, "agent": held.get("agent") or options.get("--agent"),
+            "active-cycle": held.get("active-cycle") or options.get("--cycle") or bound}
+    if _head_words(line)[0] == "--agent":
+        agent = held.get("agent")
+        return line.replace("--agent <agentId>", shell_option("--agent", agent), 1) \
+            if agent else None
+    filled = fix_line(line, verbs, {k: v for k, v in held.items() if v is not None}, options)
+    return None if "<" in filled.partition(" — ")[0] else filled
 
 
 def complete_help(axi, argv=None):

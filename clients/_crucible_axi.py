@@ -687,6 +687,7 @@ HARMLESS_WRITES = ("/api/v2/agents/heartbeat",)
 _sent = []
 _recording = True
 last_answer_date = None  # `Date` of the board's last answer
+bound_cycle_id = None  # the cycle the board holds a run's agent bound to
 
 
 def _class_of_status(status):
@@ -723,9 +724,9 @@ def unrecorded_requests():
 
 def forget_requests():
     """Clear the notes: once per verb dispatch, and at each exit."""
-    global _unfiled_reports
+    global _unfiled_reports, bound_cycle_id
     del _sent[:]
-    _unfiled_reports = None
+    _unfiled_reports = bound_cycle_id = None
 
 
 #: `(agent, folder)` of the reports a run's filing failed to file, or None.
@@ -1079,6 +1080,7 @@ def axi_object(verb, ok, result_fields, context, warnings):
     if axi.get("ok") is not False:
         return axi
     word = "no" if axi.get("events") else resend_word()
+    axi = _NEXT.after_a_failure(axi, word, [cls for _m, _p, cls in _sent])
     refile = _refile_line(verb) if word == "yes" else None
     if refile:
         # `yes` there means the reports, not the tests.
@@ -2253,7 +2255,9 @@ def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
             print(f"[crucible] NOTE: {note['code']} — {note['detail']}",
                   file=stream if stream is not None else sys.stderr)
             return [note]
+        global bound_cycle_id
         known, bound = _bound_cycle_id(resp, agent_id)
+        bound_cycle_id = bound
         if bound is not None or not (known or _answered_agent_list(resp)):
             return []
         active = _active_cycle_ids(get, project_key)
@@ -4500,7 +4504,8 @@ def cmd_stop(args, project_dir, ops):
     legacy = (f"stop: ok={ok} checkpointed={resp.get('checkpointed')}"
               + (f" error={resp.get('error')}" if resp.get("error") else ""))
     ops.emit("stop", bool(ok),
-             {"checkpointed": resp.get("checkpointed"), "help": HELP_STEPS["stop"]},
+             {"checkpointed": resp.get("checkpointed"), "help": HELP_STEPS["stop"],
+              **({"error": resp["error"]} if resp.get("error") else {})},
              ops.context(project_dir), [], legacy)
     return 0 if ok else 1
 
@@ -7990,7 +7995,8 @@ def record_gate_outcome(args, code, project_dir, ops):
     print(f"pre-merge-gate milestone: ok={resp.get('ok', False)} "
           f"outcome={fields['outcome']} cr={cr} cycle={cycle_id} "
           f"passed={passed} failed={failed}"
-          + (f" error={resp.get('error')}" if resp.get("error") else ""),
+          # Its own post's, not the gate's: the envelope's `error` is the gate's.
+          + (f" cause={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
     return resp
 
@@ -8753,6 +8759,8 @@ def _drive_axi_run(verb, run_argv, intent, project_dir, agent_id, run,
               f"exit={proc.returncode}"
               + (f" error={resp.get('error')}" if resp.get("error") else "")
               + extra_legacy)
+    if resp.get("error"):
+        result_fields["error"] = resp["error"]
     ops.emit(verb, overall, result_fields, envelope_context, [], legacy)
     return 0 if overall else 1
 
