@@ -100,8 +100,8 @@ class WhatTheContractWarnsOfTest(unittest.TestCase):
 
     def test_a_start_sent_twice_opens_a_second_session_the_first_ends_unknown_and_the_second_takes_its_place(self):
         self.holds_row("sends a start twice", "opens a second session, and the first ends *unknown*",
-                       "send it again only when no answer came. If the first had arrived after "
-                       "all, the second takes its place")
+                       "send it again only on `resend: yes`. A start with no answer (`check`) is "
+                       "noted as uncertain, not started again (below)")
         agent = "red-started-twice"
         first = self.dispatcher.start(agent, "RED", client="python", cycle=self.cycle_id)
         again = self.dispatcher.start(agent, "RED", client="rust", cycle=self.cycle_id)
@@ -131,14 +131,15 @@ class WhatTheContractWarnsOfTest(unittest.TestCase):
                          {"status": "ended", "endState": "done"})
         self.assertEqual(session(self.board, first.axi["session"]).get("endState"), "unknown")
 
-    def test_an_exit_1_says_whether_to_send_again_only_in_the_words_of_its_error(self):
+    def test_an_exit_1_says_whether_to_send_again_in_its_resend(self):
         """Every client: a board that can't be reached says *connection
-        failed*, a busy one that it is busy, and the stand-in sends those
-        again, and nothing else: not the board's refusal, and not a report
-        whose answer was lost after it arrived, which the board holds once."""
+        failed* and `resend: yes`, a busy one that it is busy and `yes`, the
+        board's refusal `no`, and a report whose answer was lost after it
+        arrived `check`. The stand-in sends again by `resend` alone: the
+        `yes` ones, and nothing else, so the board holds the lost one once."""
         self.holds_row("gets exit 1 and must know whether to send again",
-                       "says so only in the words of `error`: *connection failed*, or that it "
-                       "is busy", "send again on those two, and on nothing else")
+                       "says so in `resend`, beside `error` (below)",
+                       "send again on `yes` only; on `check`, read the board first")
         proxy = RecordingProxy(self.board.base)
         self.addCleanup(proxy.close)
         resending = StandInDispatcher(self.board, self.fleet, self.scratch,
@@ -160,6 +161,7 @@ class WhatTheContractWarnsOfTest(unittest.TestCase):
                 call = down.state(agent, "working", f"unreached {client}", client=client)
                 self.assertEqual(call.result.returncode, 1, call.why())
                 self.assertIn("connection failed", call.error, call.why())
+                self.assertEqual(call.axi.get("resend"), "yes", call.why())
                 self.assertTrue(call.not_taken, call.why())
             with self.subTest(client=client, answer="busy"):
                 proxy.intercept = answer_busy
@@ -170,12 +172,14 @@ class WhatTheContractWarnsOfTest(unittest.TestCase):
                 self.assertEqual(call.result.returncode, 1, call.why())
                 self.assertIn("busy", call.error, call.why())
                 self.assertNotIn("connection failed", call.error, call.why())
+                self.assertEqual(call.axi.get("resend"), "yes", call.why())
                 self.assertTrue(call.not_taken, call.why())
             with self.subTest(client=client, answer="refused by the board"):
                 call = resending.state(f"{agent}-never-started", "working", client=client)
                 self.assertEqual(call.result.returncode, 1, call.why())
                 self.assertEqual([w for w in ("connection failed", "busy") if w in call.error],
                                  [], call.why())
+                self.assertEqual(call.axi.get("resend"), "no", call.why())
                 self.assertFalse(call.not_taken, call.why())
             with self.subTest(client=client, answer="lost after it arrived"):
                 proxy.intercept = arrives_then_answer_lost
@@ -186,6 +190,7 @@ class WhatTheContractWarnsOfTest(unittest.TestCase):
                 self.assertEqual(call.result.returncode, 1, call.why())
                 self.assertEqual([w for w in ("connection failed", "busy") if w in call.error],
                                  [], f"it may have arrived: not one to send again; {call.why()}")
+                self.assertEqual(call.axi.get("resend"), "check", call.why())
                 self.assertFalse(call.not_taken, call.why())
 
         clients = list(CLIENT_SCRIPTS)
