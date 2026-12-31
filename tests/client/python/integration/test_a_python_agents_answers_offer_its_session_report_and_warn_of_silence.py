@@ -36,6 +36,7 @@ Invocation:
 import itertools
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -179,10 +180,12 @@ class APythonAgentsAnswersOfferItsSessionReportAndWarnOfSilenceTest(unittest.Tes
 
     # -- the client -----------------------------------------------------------
 
-    def call(self, root, *argv):
+    def call(self, root, *argv, env_extra=None):
         """One call of the python client: a verb with `--project-dir`, or the
-        home view (`--agent <id>` and no verb) from the project's folder."""
+        home view (`--agent <id>` and no verb) from the project's folder;
+        `env_extra` added to its environment."""
         env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        env.update(env_extra or {})
         env["PY_CRUCIBLE_PYTHON"] = sys.executable
         env["PY_CRUCIBLE_PROJECT_DIR"] = str(root)
         command = [sys.executable, str(self.script), *argv]
@@ -302,6 +305,72 @@ class APythonAgentsAnswersOfferItsSessionReportAndWarnOfSilenceTest(unittest.Tes
         self.assertEqual(len(silence_warnings(axi, session)), 1, why(result, axi))
         # The run was a sign of life: the board reads the session live again.
         self.assertEqual(self.session_status(key, session), "open")
+
+
+    # -- the board's clock, never the client's ------------------------------
+
+    def skewed_clock(self, skew_s):
+        """An environment whose python clock runs `skew_s` off the real one
+        (a `sitecustomize` on `PYTHONPATH`), as a client's machine may."""
+        site = Path(tempfile.mkdtemp(prefix="skewed-clock-"))
+        self.addCleanup(shutil.rmtree, site, True)
+        (site / "sitecustomize.py").write_text(
+            "import time\n_real = time.time\n"
+            f"time.time = lambda: _real() + {float(skew_s)!r}\n", encoding="utf-8")
+        return {"PYTHONPATH": str(site)}
+
+    def test_a_client_clock_an_hour_ahead_never_warns_a_session_that_just_reported(self):
+        key, root = self.new_project()
+        agent = "clock-ahead"
+        session = self.start_session(key, agent)
+        result, axi = self.call(root, "register", "--agent", agent, "--role", "report",
+                                env_extra=self.skewed_clock(3600))
+        self.assertEqual(result.returncode, 0, why(result, axi))
+        self.assertEqual(silence_warnings(axi, session), [], why(result, axi))
+        result, home = self.call(root, "--agent", agent, env_extra=self.skewed_clock(3600))
+        self.assertIn((home.get("caller") or {}).get("silentFor"), (0, 1, 2), why(result, home))
+
+    def test_a_client_clock_an_hour_behind_still_warns_a_session_the_board_saw_go_quiet(self):
+        key, root = self.new_project()
+        agent = "clock-behind"
+        session = self.start_session(key, agent, silent_s=HALF_S + 30)
+        result, axi = self.call(root, "register", "--agent", agent, "--role", "report",
+                                env_extra=self.skewed_clock(-3600))
+        self.assertEqual(result.returncode, 0, why(result, axi))
+        self.assertEqual(len(silence_warnings(axi, session)), 1, why(result, axi))
+
+    # -- an id a shell would mangle ---------------------------------------------
+
+    def run_as_printed(self, root, line):
+        """The command `line` names (up to ` — `), split as a shell splits it
+        and run as it stands."""
+        head = str(line).partition(" — ")[0].strip()
+        try:
+            words = shlex.split(head)
+        except ValueError as unbalanced:
+            self.fail(f"a shell cannot split `{head}`: {unbalanced}")
+        return self.call(root, *words)
+
+    def test_an_agent_whose_id_a_shell_would_mangle_reports_by_the_lines_as_printed(self):
+        for agent in ('q"$(x) y', "-lead"):
+            with self.subTest(agent=agent):
+                key, root = self.new_project()
+                result, axi = self.call(root, "register", f"--agent={agent}", "--role", "report")
+                self.assertEqual(result.returncode, 0, why(result, axi))
+                start = [line for line in axi.get("help") or []
+                         if str(line).startswith("session-start")]
+                self.assertEqual(len(start), 1, why(result, axi))
+                result, started = self.run_as_printed(root, start[0])
+                self.assertIs(started.get("ok"), True, why(result, started))
+                sessions = self.request("GET", f"/api/v2/projects/{key}/sessions")["sessions"]
+                self.assertEqual([s["agentId"] for s in sessions], [agent], sessions)
+                result, axi = self.call(root, "register", f"--agent={agent}", "--role", "report")
+                working = [line for line in axi.get("help") or []
+                           if str(line).startswith("session-state")]
+                self.assertEqual(len(working), 1, why(result, axi))
+                result, reported = self.run_as_printed(root, working[0])
+                self.assertIs(reported.get("ok"), True, why(result, reported))
+                self.assertEqual(self.session_status(key, sessions[0]["id"]), "open")
 
 
 if __name__ == "__main__":
