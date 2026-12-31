@@ -86,6 +86,7 @@ from tests.client.resend_faults import (
     NOT_JSON,
     REFUSAL_BODY,
     STATUS,
+    STORED,
     FaultProxy,
     StoreLock,
     expected_resend,
@@ -149,6 +150,13 @@ def _cycle_done(walk, ctx):
 def filed(axi):
     events = axi.get("events")
     return bool(isinstance(events, list) and events)
+
+
+#: The clients whose `test`, its filing refused, leaves its reports in a
+#: folder: bun, mvn and arduino file reports in one shot. python and rust
+#: stream theirs, go opens its run before testing, and eda's case files a
+#: compile record: none of them leaves a report to file again.
+LEAVE_A_REPORT_FOLDER = ("bun", "mvn", "arduino")
 
 
 def is_caller_session_read(attempt):
@@ -389,9 +397,20 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
         self.assert_words(outcomes)
         for outcome in outcomes:
             with self.subTest(client=outcome.stack):
+                # The board stored nothing of the run.
+                self.assertEqual([a for a in outcome.attempts or ()
+                                  if a[0] == "POST" and a[2].startswith("/api/v2/runs")
+                                  and a[1] == STORED], [], outcome.where())
                 commands = [c for c in named_commands(help_lines(outcome.axi),
                                                       self.walks[outcome.stack].verbs)
                             if c.verb == "auto-ingest"]
+                if outcome.stack not in LEAVE_A_REPORT_FOLDER:
+                    # A run that left no report folder names none: there is
+                    # nothing to file, and the command is run again.
+                    self.assertEqual(commands, [], outcome.where())
+                    self.assertNotIn("--reports", " ".join(help_lines(outcome.axi)),
+                                     outcome.where())
+                    continue
                 self.assertEqual(len(commands), 1, outcome.where())
                 words = list(commands[0].words)
                 self.assertIn("--reports", words, outcome.where())
