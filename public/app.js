@@ -8829,7 +8829,13 @@
     // and, of no CR, those within its extent; the ones in view while the
     // scope gives none.
     const tlScopeSessions = (held, scope, extent, inView) => {
-      if (scope === null || extent === null) return inView;
+      const ofScope = tlOfScope(held, scope, extent);
+      return ofScope.length > 0 ? ofScope : inView;
+    };
+    // Those of a lane's sessions on the scope picked, in view or not; none
+    // while no scope is picked.
+    const tlOfScope = (held, scope, extent) => {
+      if (scope === null || extent === null) return [];
       const crs =
         scope.kind === "cr"
           ? new Set([scope.cr])
@@ -8839,10 +8845,7 @@
                 .map((r) => r.cr),
             );
       const now = Date.now();
-      const ofScope = held.filter((s) =>
-        typeof s.cr === "string" ? crs.has(s.cr) : s.startedAt <= extent.last && (s.endedAt ?? now) >= extent.first,
-      );
-      return ofScope.length > 0 ? ofScope : inView;
+      return held.filter((s) => (typeof s.cr === "string" ? crs.has(s.cr) : s.startedAt <= extent.last && (s.endedAt ?? now) >= extent.first));
     };
 
     // The lane's label: its role (an orchestrator's id and place), then its
@@ -8852,7 +8855,8 @@
       const spend = L.timelineLaneSpend(sessions);
       const parts = [];
       if (lane.kind === "unknown") parts.push("runs only");
-      else if (sessions.length === 0) parts.push(span({ class: "app-session-faint" }, "no session shown"));
+      // A lane standing for records without a session: their cost unknown.
+      else if (sessions.length === 0) parts.push(span({ class: "app-session-faint" }, "cost unknown"));
       else {
         parts.push(L.timelineModelWords(sessions), " · ");
         if (spend.costs.length === 0) parts.push("cost unknown");
@@ -9201,7 +9205,11 @@
       const height = priced ? Math.max(8, Math.round((usd / Math.max(tallest, 0.01)) * 30)) : 22;
       const words = `${g.cr}, ${tlLaneName(tlLaneOf(g.lane))}: ${tlAt(g.startedAt, now)} – ${tlAt(g.endedAt, now)}, ${
         priced ? spend.costs.map(tlCostSaid).join(" · ") : "cost unknown"
-      }${priced && spend.unpriced > 0 ? ", some cost unknown" : ""}, ${g.runs} ${g.runs === 1 ? "run" : "runs"}${g.failed > 0 ? `, ${g.failed} failed` : ""}`;
+      }${priced && spend.unpriced > 0 ? ", some cost unknown" : ""}, ${g.runs} ${g.runs === 1 ? "run" : "runs"}${g.failed > 0 ? `, ${g.failed} failed` : ""}${Object.entries(
+        g.states ?? {},
+      )
+        .map(([st, n]) => `, ${n} ${st}`)
+        .join("")}`;
       // Filled only while the role was at work: each stretch of it rises by
       // its share of the cost, and a pause between them is empty and level.
       const shapeMs = Math.max(1, g.endedAt - g.startedAt);
@@ -9272,7 +9280,7 @@
     // Close in, a run whose length was reported: a bar from its start to its
     // finish, its suite and result in words beneath and how long it took.
     const TimelineRunBar = (r, now, x, top) => {
-      const start = r.at - r.durationMs;
+      const start = L.timelineRunStart(r);
       const result = L.timelineRunResultWords(r) ?? `${r.kind} run ${TL_OUTCOME_WORDS[r.outcome] ?? r.outcome}`;
       const length = L.timelineDurationWords(r.durationMs);
       const words = `${result}, ${length}, ${tlAt(start, now)} – ${tlAt(r.at, now)}, ${r.agentId}`;
@@ -9479,9 +9487,14 @@
 
       // Far out, the CRs whose work is short beside the view are drawn one
       // shape per role, in place of their sessions and runs.
-      const far = L.timelineFarCrs([...tl.sessions.values()], stretchMs, now, sessions.length);
+      const heldSessions = [...tl.sessions.values()];
       const heldRuns = [...tl.runs.values()];
-      const works = L.timelineCrWork([...tl.sessions.values()], heldRuns, far, now).filter((g) => spanIn(g.startedAt, g.endedAt));
+      const heldStates = [...tl.states.values()];
+      const far = L.timelineFarCrs({ sessions: heldSessions, runs: heldRuns, cycles: [...tl.cycles.values()], states: heldStates }, stretchMs, now, sessions.length);
+      const works = L.timelineCrWork(heldSessions, heldRuns, far, now, heldStates).filter((g) => spanIn(g.startedAt, g.endedAt));
+      // A far CR's states are summed in its shapes' cards, never marked.
+      const crOfSession = new Map(heldSessions.map((s) => [s.id, s.cr]));
+      const nearStates = states.filter((st) => !far.has(crOfSession.get(st.session)));
       const tallest = Math.max(0.01, ...works.map((g) => L.timelineLaneSpend(g.sessions).costs.reduce((sum, c) => sum + c.usd, 0)));
       const farOut = works.length > 0;
 
@@ -9528,7 +9541,14 @@
       const labels = [];
       const rows = [];
       const draws = [];
-      for (const lane of L.timelineLaneOrder([...lanes.values()], tlLaneBegan(extent, now))) {
+      // A lane stands while something of it is on show, whatever the layers
+      // say, or while it has a session in the scope picked; its words alone
+      // keep it up never. The unknown agent's keeps its own rule above.
+      const shownLanes = new Set([...sessions, ...runs, ...nearStates, ...events, ...gates, ...works].map((r) => r.lane));
+      const standing = [...lanes.values()].filter(
+        (lane) => lane.id === "unknown" || shownLanes.has(lane.id) || tlOfScope(heldOnLane(lane.id), scope, extent).length > 0,
+      );
+      for (const lane of L.timelineLaneOrder(standing, tlLaneBegan(extent, now))) {
         const laneSessions = onLane(sessions, lane.id);
         const nearSessions = laneSessions.filter((s) => !far.has(s.cr));
         const laneWorks = onLane(works, lane.id);
@@ -9650,7 +9670,7 @@
             mark(() => (closeIn && Number.isFinite(r.durationMs) && r.durationMs > 0 ? TimelineRunBar(r, now, x, top - 4) : TimelineRunTick(r, now, x(r.at), top)));
           }
         }
-        for (const st of onLane(states, lane.id)) {
+        for (const st of onLane(nearStates, lane.id)) {
           mark(() =>
             TimelinePoint(
               { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },

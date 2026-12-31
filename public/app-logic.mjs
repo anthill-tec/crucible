@@ -2809,6 +2809,7 @@ if (typeof window !== "undefined") {
     timelineNameLines,
     timelineDurationWords,
     timelineRunResultWords,
+    timelineRunStart,
     timelineFarCrs,
     timelineCrWork,
     timelineDays,
@@ -2863,52 +2864,81 @@ export function timelineRunResultWords(run) {
   return run.total === 1 ? `${suite}: 1 passed` : `${suite}: all ${run.total} passed`;
 }
 
+/** Where a run starts: its reported length before its end, else at its end. */
+export function timelineRunStart(run) {
+  return Number.isFinite(run.durationMs) && run.durationMs > 0 ? run.at - run.durationMs : run.at;
+}
+
 /**
- * The CRs drawn far out, where their sessions can't be told apart: once the
- * view is a week or more, or holds more than `crowd` sessions, those whose
- * work, from their first session's start to their last one's end, spans less
- * than half of it. Each is drawn as one shape per role, in place of its
- * sessions and runs.
+ * The CRs drawn far out, where their work can't be told apart: once the view
+ * is a week or more, or holds more than `crowd` sessions, those whose records
+ * in hand (`sessions`, `runs`, `cycles`, and `states` by their session's CR),
+ * from the first one's start to the last one's end, span less than half of
+ * it. Each is drawn as one shape per role, in place of its sessions and runs.
  */
 const TIMELINE_FAR_MS = 7 * DAY_MS;
-export function timelineFarCrs(sessions, viewMs, now, onShow = 0, crowd = 150) {
+export function timelineFarCrs(records, viewMs, now, onShow = 0, crowd = 150) {
   const far = new Set();
   if (viewMs < TIMELINE_FAR_MS && onShow <= crowd) return far;
   const spans = new Map();
-  for (const s of sessions) {
-    if (typeof s.cr !== "string") continue;
-    const end = s.endedAt ?? now;
-    const held = spans.get(s.cr);
-    spans.set(s.cr, held === undefined ? { first: s.startedAt, last: end } : { first: Math.min(held.first, s.startedAt), last: Math.max(held.last, end) });
+  const note = (cr, first, last) => {
+    if (typeof cr !== "string") return;
+    const held = spans.get(cr);
+    spans.set(cr, held === undefined ? { first, last } : { first: Math.min(held.first, first), last: Math.max(held.last, last) });
+  };
+  const crOf = new Map();
+  for (const s of records.sessions ?? []) {
+    crOf.set(s.id, s.cr);
+    note(s.cr, s.startedAt, s.endedAt ?? now);
   }
+  for (const r of records.runs ?? []) note(r.cr, timelineRunStart(r), r.at);
+  for (const c of records.cycles ?? []) note(c.cr, c.startedAt, c.endedAt ?? now);
+  for (const st of records.states ?? []) note(crOf.get(st.session), st.at, st.at);
   for (const [cr, span] of spans) if ((span.last - span.first) * 2 < viewMs) far.add(cr);
   return far;
 }
 
 /**
- * Each role's work on each far CR, one per lane and CR: from the role's first
- * session on it to its last one's end, with those sessions and its runs on
- * that CR, and how many of them failed.
+ * Each role's work on each far CR, one per lane and CR, oldest first: from the
+ * role's first session on it to its last one's end, or, where the role ran
+ * for it with no session, from its first run's start to its last one's end;
+ * with those sessions, its runs on that CR, how many of them failed, and a
+ * count for each state its sessions changed to (`states`).
  */
-export function timelineCrWork(sessions, runs, far, now) {
+export function timelineCrWork(sessions, runs, far, now, states = []) {
   const groups = new Map();
   for (const s of sessions) {
     if (!far.has(s.cr)) continue;
     const key = `${s.lane}|${s.cr}`;
     const end = s.endedAt ?? now;
     const held = groups.get(key);
-    if (held === undefined) groups.set(key, { id: key, lane: s.lane, cr: s.cr, startedAt: s.startedAt, endedAt: end, sessions: [s], runs: 0, failed: 0 });
+    if (held === undefined) groups.set(key, { id: key, lane: s.lane, cr: s.cr, startedAt: s.startedAt, endedAt: end, sessions: [s], runs: 0, failed: 0, states: {} });
     else {
       held.startedAt = Math.min(held.startedAt, s.startedAt);
       held.endedAt = Math.max(held.endedAt, end);
       held.sessions.push(s);
     }
   }
+  const bySession = new Set(groups.keys());
   for (const r of runs) {
-    const g = groups.get(`${r.lane}|${r.cr}`);
-    if (g === undefined) continue;
+    if (typeof r.cr !== "string" || !far.has(r.cr)) continue;
+    const key = `${r.lane}|${r.cr}`;
+    let g = groups.get(key);
+    if (g === undefined) {
+      g = { id: key, lane: r.lane, cr: r.cr, startedAt: timelineRunStart(r), endedAt: r.at, sessions: [], runs: 0, failed: 0, states: {} };
+      groups.set(key, g);
+    } else if (!bySession.has(key)) {
+      g.startedAt = Math.min(g.startedAt, timelineRunStart(r));
+      g.endedAt = Math.max(g.endedAt, r.at);
+    }
     g.runs += 1;
     if (r.outcome === "failed") g.failed += 1;
+  }
+  const groupOf = new Map();
+  for (const g of groups.values()) for (const s of g.sessions) groupOf.set(s.id, g);
+  for (const st of states) {
+    const g = groupOf.get(st.session);
+    if (g !== undefined) g.states[st.state] = (g.states[st.state] ?? 0) + 1;
   }
   return [...groups.values()].sort((a, b) => a.startedAt - b.startedAt);
 }

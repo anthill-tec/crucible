@@ -890,6 +890,55 @@ export declare function timelineExtentAt(
   extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
   now: number,
 ): { first: number; last: number };
+export interface TimelineFarSessionLike {
+  id: string;
+  lane: string;
+  cr?: string;
+  startedAt: number;
+  endedAt?: number;
+}
+export interface TimelineFarRunLike {
+  lane: string;
+  cr?: string;
+  at: number;
+  durationMs?: number;
+  outcome: string;
+}
+export interface TimelineFarStateLike {
+  session: string;
+  at: number;
+  state: string;
+}
+export declare function timelineRunStart(run: { at: number; durationMs?: number }): number;
+export declare function timelineFarCrs(
+  records: {
+    sessions?: readonly TimelineFarSessionLike[];
+    runs?: readonly TimelineFarRunLike[];
+    cycles?: ReadonlyArray<{ cr: string; startedAt: number; endedAt?: number }>;
+    states?: readonly TimelineFarStateLike[];
+  },
+  viewMs: number,
+  now: number,
+  onShow?: number,
+  crowd?: number,
+): Set<string>;
+export declare function timelineCrWork<S extends TimelineFarSessionLike>(
+  sessions: readonly S[],
+  runs: readonly TimelineFarRunLike[],
+  far: ReadonlySet<string>,
+  now: number,
+  states?: readonly TimelineFarStateLike[],
+): Array<{
+  id: string;
+  lane: string;
+  cr: string;
+  startedAt: number;
+  endedAt: number;
+  sessions: S[];
+  runs: number;
+  failed: number;
+  states: Record<string, number>;
+}>;
 export declare function timelineZoomView(view: TimelineStretch, which: "in" | "out"): TimelineStretch;
 export declare function timelineCanZoom(view: TimelineStretch, which: "in" | "out"): boolean;
 export declare function timelineReadsToMake(asked: readonly TimelineStretch[], view: TimelineStretch): TimelineStretch[];
