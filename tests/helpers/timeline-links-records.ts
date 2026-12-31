@@ -25,7 +25,7 @@
 //     VERIFY      s-verify from 95m, running, started by orch-track-2, which
 //                 reports no session of its own: a start only, from a lane
 //                 orchestrator:orch-track-2 of unknown cost; it passes over
-//                 a failing GREEN run of 93m–97m, filed with no session
+//                 a failing GREEN run of 93m–95m, filed with no session
 //     FIX         s-fix, 100m–120m, done, naming no dispatcher: no arrow
 //   messages
 //     15m   Genesis → us: "Is the board quick?"
@@ -129,7 +129,7 @@ export function linkScene(ownKey: string): LinkMessageRec[] {
   ];
 }
 
-/** A GREEN run from 93m to 97m, which the VERIFY start at 95m passes over on its way down. */
+/** A GREEN run from 93m to 95m, its tick at its finish under the VERIFY start at 95m, which passes over it on its way down. */
 export const GREEN_RUN_UNDER = "r-green-under";
 
 /** The scene's records: its sessions, a passing RED run at 20m, a failing GREEN run under the VERIFY start, its messages. */
@@ -139,7 +139,7 @@ export function linkRecords(ownKey: string, messages: LinkMessageRec[] = linkSce
     sessions: linkSessions(),
     runs: [
       { id: "r-red-1", agentId: "red-agent-s-red", kind: "test", at: T + 20 * MINUTE, outcome: "passed", lane: "role:RED", session: "s-red", cr: "CR-C", tier: "unit", total: 12, failed: 0, durationMs: 40_000 },
-      { id: GREEN_RUN_UNDER, agentId: "green-agent-s-green-1", kind: "test", at: T + 97 * MINUTE, outcome: "failed", lane: "role:GREEN", cr: "CR-C", tier: "unit", total: 30, failed: 2, durationMs: 4 * MINUTE },
+      { id: GREEN_RUN_UNDER, agentId: "green-agent-s-green-1", kind: "test", at: T + 95 * MINUTE, outcome: "failed", lane: "role:GREEN", cr: "CR-C", tier: "unit", total: 30, failed: 2, durationMs: 2 * MINUTE },
     ],
     states: [],
     cycles: [],
