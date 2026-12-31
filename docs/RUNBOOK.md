@@ -1591,6 +1591,14 @@ without `release` is refused 400.
 
 Both routes reach the records only through the timeline's data layer.
 
+**On the page.** From top to bottom the tab shows the scope bar, the
+switches, the lanes, the axis, the orange line's row and the slider. Only the
+lanes scroll, their labels with them, so the other five stay in the window
+however many lanes there are. The lanes scroll by the wheel over their
+labels or by their own scroll bar. The wheel over the chart still moves it in
+time. The orange line's handle stands on the axis, below the lanes. The lanes
+keep at least 160 px; in a window too low for that, the whole pane scrolls.
+
 ## What a CR declares, and what its close records
 
 Beside its release, wave, title and points, a CR declares three facts with

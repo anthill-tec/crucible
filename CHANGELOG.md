@@ -31,6 +31,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Changed
 
+- **The Timeline keeps its bars in sight while its lanes scroll** (CR-CRU-338). The scope bar, the switches, the axis,
+  the orange line's row and the slider stay in the window; only the lanes scroll, their labels with them, by the wheel
+  over the labels or by their own scroll bar. A mark the keyboard walks to on a lane out of sight comes into sight above
+  the axis. The orange line's handle stands between the lanes and the axis's words. The line's label gives the spend the
+  chart draws at its moment, `~` between two reports, and no line of it begins with a dot.
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took
   only its text colour and its scrollbar colour from it, which the dashboard's own stylesheet now sets. The board looks
   exactly as before and loads two fewer stylesheets, and the package no longer ships them.
