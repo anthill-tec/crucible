@@ -291,6 +291,9 @@ if argv[:1] == ["list"]:
 if argv[:1] == ["vet"]:
     # `go vet ./...`, the go client's default lint, finding nothing.
     sys.exit(0)
+if argv == ["build", "./..."]:
+    # `go build ./...`, the go client's `check`, a clean build.
+    sys.exit(0)
 if argv[:1] != ["test"]:
     sys.stderr.write("fake go: unsupported invocation: " + repr(argv) + "\n")
     sys.exit(2)
