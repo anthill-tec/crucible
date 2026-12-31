@@ -3390,8 +3390,27 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-summary { color: var(--ink-faint); font: 11px var(--mono); }
 /* The top row never wraps: the chips, now →, −, + and fit keep it, and only
    the summary, which takes the room between them, wraps onto more lines. */
-.app-tl-bar-top { flex-wrap: nowrap; align-items: flex-start; }
+.app-tl-bar-top { flex-wrap: nowrap; align-items: flex-start; position: relative; }
 .app-tl-bar-top > .app-indices-scope { flex: none; }
+/* An open chip's list lies over the chart, under its chip and below the
+   whole bar, above all of the tab, whole within the window and scrolling
+   inside itself when long: it takes no room in the bar, so the summary and
+   the chart keep their places, and it never reaches the summary. */
+.app-tl-bar-top > .app-indices-scope > .app-indices-options {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 12px;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 48px));
+  max-height: min(320px, calc(100vh - 160px));
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
 .app-tl-bar-top > .app-tl-bar-end { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; align-items: flex-start; justify-content: flex-end; }
 .app-tl-bar-top .app-tl-bar-end > * { flex: none; }
 .app-tl-bar-top .app-tl-bar-end > .app-tl-summary { flex: 0 1 auto; min-width: 0; padding-top: 3px; line-height: 15px; text-align: right; }

@@ -9362,6 +9362,82 @@
         for (const [a, b] of parts) line.append(div({ class: "app-tl-line-part", "aria-hidden": "true", style: `top:${a - top}px;height:${b - a}px` }));
       }
     };
+    // The parts of the chart that say words, a state's mark kept off them.
+    const TL_WORD_PARTS = [
+      "timeline-cr-name",
+      "timeline-cycle",
+      "timeline-merge",
+      "timeline-idle",
+      "timeline-not-started",
+      "timeline-done",
+      "timeline-abandoned",
+      "timeline-end-unknown",
+      "timeline-spend-unknown",
+      "timeline-spend-point",
+      "timeline-cr-work",
+      "timeline-run",
+    ]
+      .map((t) => `[data-testid="${t}"]`)
+      .join(",");
+    // The boxes of the text an element says, each line its own.
+    const tlTextBoxes = (el) => {
+      const boxes = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if ((node.textContent ?? "").trim() === "") continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push(r);
+      }
+      return boxes;
+    };
+    const tlTouches = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    // A state's mark that touches a word gives way within its lane: up or
+    // down first, then aside by its own width at most; never hidden, and its
+    // place among the marks for the keyboard kept. Only the marks on show
+    // are weighed, each against the words beside it.
+    const tlStatesGiveWay = (viewEl) => {
+      const marks = Array.from(viewEl.querySelectorAll('[data-testid="timeline-state"]'));
+      if (marks.length === 0) return;
+      for (const el of marks) el.style.translate = "";
+      const named = Array.from(viewEl.querySelectorAll('[data-testid="timeline-cr-name"], [data-testid="timeline-cycle"], [data-testid="timeline-merge"]'));
+      const wordsOf = new Map();
+      const moves = [];
+      for (const el of marks) {
+        const laneEl = el.closest('[data-testid="timeline-lane"]');
+        if (laneEl === null) continue;
+        const box = el.getBoundingClientRect();
+        if (!(box.width > 0 && box.height > 0)) continue;
+        const lane = laneEl.getBoundingClientRect();
+        if (!wordsOf.has(laneEl)) {
+          const parts = [...laneEl.querySelectorAll(TL_WORD_PARTS), ...named];
+          wordsOf.set(
+            laneEl,
+            parts.flatMap(tlTextBoxes).filter((w) => w.bottom > lane.top && w.top < lane.bottom),
+          );
+        }
+        const words = wordsOf.get(laneEl).filter((w) => w.right > box.left - box.width && w.left < box.right + box.width);
+        const clear = (dx, dy) => {
+          const at = { left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
+          return at.top >= lane.top && at.bottom <= lane.bottom && !words.some((w) => tlTouches(at, w));
+        };
+        if (clear(0, 0)) continue;
+        const rises = [];
+        for (let d = 1; d <= lane.height; d += 1) rises.push(-d, d);
+        const asides = [0];
+        for (let d = 1; d <= Math.floor(box.width); d += 1) asides.push(-d, d);
+        let found = null;
+        for (const dx of asides) {
+          const dy = rises.find((r) => clear(dx, r));
+          if (dy !== undefined) {
+            found = { dx, dy };
+            break;
+          }
+        }
+        if (found !== null) moves.push({ el, ...found });
+      }
+      for (const { el, dx, dy } of moves) el.style.translate = `${dx}px ${dy}px`;
+    };
     const tlAfterDraw = (viewEl) => {
       if (!viewEl.isConnected) return;
       // A word left out is taken out of its box, its title still saying it;
@@ -9387,6 +9463,7 @@
         }
       });
       tlCutLines(viewEl);
+      tlStatesGiveWay(viewEl);
       const width = viewEl.getBoundingClientRect().width;
       if (width > 0 && Math.abs(width - tlViewPx) > 2) {
         tlViewPx = width;
