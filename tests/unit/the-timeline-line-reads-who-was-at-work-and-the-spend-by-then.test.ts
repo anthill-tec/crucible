@@ -3,19 +3,24 @@
 // Timeline tab's suites draw): who was at work, on which CR, what each had
 // spent by then, what the other lanes were doing, and the spend of all.
 //
-// Spend at a moment is what the reports say: between two reports the later
-// part isn't known, so it is the last report at or before the moment (none
-// yet: nothing), and from the session's end its cost. A session whose reports
-// are gone (none kept, or it began before telemetry is whole) rises straight
-// from nothing at its start to its cost at its end (now while open), as the
-// page draws it: its share of that rise, marked approximate. A session of
-// unknown cost has spent nothing before it begins, and an unknown amount from
-// its start on.
+// Spend at a moment is what the chart draws there. The page draws a priced
+// session's spend as it rose (timelineSpendRise): from nothing at its start
+// through each report kept, on to its end (now while open) at its cost.
+// Between two of those points the label says the height of that rise at the
+// moment, marked approximate; at a report's own moment, and from the last
+// report or the end on, the report's figure, not approximate. So a session
+// before its first report doesn't say $0.00 while its rise stands beside it.
+// A session whose reports are gone (none kept, or it began before telemetry
+// is whole) rises straight from nothing at its start to its cost at its end:
+// its share of that rise, marked approximate. A session of unknown cost has
+// spent nothing before it begins, and an unknown amount from its start on.
+// The sums by kind are approximate when any part of them is.
 //
 // The pure functions of public/app-logic.mjs (the contract this suite sets):
 //
 //   timelineSpendAt(session, at, now, telemetryWholeSince)
-//     { usd, approx } by `at`; null once a session of unknown cost has begun.
+//     { usd, approx } by `at`, the height of the rise the page draws there;
+//     null once a session of unknown cost has begun.
 //   timelineSpendSumAt(sessions, at, now, telemetryWholeSince)
 //     { costs, unpriced }: one sum for each kind of cost of the sessions
 //     begun by `at`, as the summary sums them, in the board's order (billed,
@@ -70,35 +75,104 @@ const laneOf = (lane: string): SessionRec[] => RECORDS.sessions.filter((s) => s.
 /** CR-C's extent, the scope the Timeline opens on. */
 const CR_C = { first: at(5), last: at(165) };
 
-describe("a session's spend at a moment is its last report at or before it", () => {
+/** `got` is the rise's height `usd`, marked approximate. */
+const expectRiseHeight = (got: SpendAt | null, usd: number, what: string): void => {
+  expect(got, what).not.toBeNull();
+  expect(got?.approx, `${what}: marked approximate`).toBe(true);
+  expect(got?.usd, what).toBeCloseTo(usd, 6);
+};
+
+describe("a session's spend at a moment is the height of the rise the page draws there", () => {
   // s-red-1: T+5 → T+35, reports $0.50 at T+10 and $1.40 at T+30, cost $1.40 billed.
   test("before its start and at its very start it has spent nothing, exactly", () => {
     expect(spendAt("s-red-1", at(4))).toEqual({ usd: 0, approx: false });
     expect(spendAt("s-red-1", at(5))).toEqual({ usd: 0, approx: false });
   });
 
-  test("before its first report nothing is known to be spent; from a report on, that report's amount", () => {
-    expect(spendAt("s-red-1", at(9))).toEqual({ usd: 0, approx: false });
+  test("before its first report it says its rise's height from nothing, marked approximate, not $0.00; at a report's own moment that report's figure", () => {
+    expectRiseHeight(spendAt("s-red-1", at(9)), 0.4, "4 of the 5 minutes to its $0.50 report");
     expect(spendAt("s-red-1", at(10))).toEqual({ usd: 0.5, approx: false });
-    expect(spendAt("s-red-1", at(29)), "the later part isn't known until it is reported").toEqual({ usd: 0.5, approx: false });
+    expectRiseHeight(spendAt("s-red-1", at(29)), 0.5 + 0.9 * (19 / 20), "19 of the 20 minutes from $0.50 to $1.40");
     expect(spendAt("s-red-1", at(30))).toEqual({ usd: 1.4, approx: false });
   });
 
-  test("at its very end and after, its cost", () => {
+  test("from its last report on and at its very end and after, the figure, not approximate", () => {
+    expect(spendAt("s-red-1", at(32)), "after its last report, before its end").toEqual({ usd: 1.4, approx: false });
     expect(spendAt("s-red-1", at(35))).toEqual({ usd: 1.4, approx: false });
     expect(spendAt("s-red-1", at(200))).toEqual({ usd: 1.4, approx: false });
-    // s-fix-1: notional, $2.00 at T+130, $3.38 at T+155, ends T+160.
-    expect(spendAt("s-fix-1", at(150))).toEqual({ usd: 2, approx: false });
+    // s-fix-1: notional, from T+110, $2.00 at T+130, $3.38 at T+155, ends T+160.
+    expectRiseHeight(spendAt("s-fix-1", at(150)), 2 + 1.38 * (20 / 25), "20 of the 25 minutes from $2.00 to $3.38");
+    expect(spendAt("s-fix-1", at(155))).toEqual({ usd: 3.38, approx: false });
+    expect(spendAt("s-fix-1", at(158))).toEqual({ usd: 3.38, approx: false });
     expect(spendAt("s-fix-1", at(160))).toEqual({ usd: 3.38, approx: false });
   });
 
-  test("a session whose only report comes late has spent nothing known before it", () => {
+  test("a session whose only report comes late rises to it: before it, its share of that rise, marked approximate", () => {
     // s-verify-1: T+100 → T+105, $1.20 unsaid reported at T+104.
-    expect(spendAt("s-verify-1", at(103))).toEqual({ usd: 0, approx: false });
+    expectRiseHeight(spendAt("s-verify-1", at(103)), 0.9, "3 of the 4 minutes to its $1.20 report");
     expect(spendAt("s-verify-1", at(104))).toEqual({ usd: 1.2, approx: false });
   });
 
-  test("an abandoned session keeps its last report after its end", () => {
+  test("a session with one report: the rise's height before it, the report's figure from it to its end", () => {
+    // s-red-2: T+50 → T+70, $0.60 billed reported at T+60.
+    expectRiseHeight(spendAt("s-red-2", at(55)), 0.3, "half way to its $0.60 report");
+    expect(spendAt("s-red-2", at(60))).toEqual({ usd: 0.6, approx: false });
+    expect(spendAt("s-red-2", at(65))).toEqual({ usd: 0.6, approx: false });
+    expect(spendAt("s-red-2", at(70))).toEqual({ usd: 0.6, approx: false });
+  });
+
+  test("a session with three reports: between each two the rise's height, marked approximate; at each, its figure", () => {
+    const three: SessionRec = {
+      id: "s-three",
+      agentId: "red-3",
+      role: "RED",
+      lane: "role:RED",
+      startedAt: at(0),
+      endedAt: at(50),
+      status: "done",
+      cr: "CR-C",
+      cost: billed(1.2),
+      spend: [
+        { at: at(10), cost: billed(0.3) },
+        { at: at(20), cost: billed(0.9) },
+        { at: at(40), cost: billed(1.2) },
+      ],
+    };
+    const by = (m: number): SpendAt | null => L.timelineSpendAt(three, at(m), NOW, WHOLE);
+    expectRiseHeight(by(5), 0.15, "half way to the first report");
+    expect(by(10)).toEqual({ usd: 0.3, approx: false });
+    expectRiseHeight(by(15), 0.6, "half way from the first to the second");
+    expect(by(20)).toEqual({ usd: 0.9, approx: false });
+    expectRiseHeight(by(30), 1.05, "half way from the second to the third");
+    expect(by(40)).toEqual({ usd: 1.2, approx: false });
+    expect(by(45), "from the last report on").toEqual({ usd: 1.2, approx: false });
+    expect(by(50)).toEqual({ usd: 1.2, approx: false });
+  });
+
+  test("a running session: the rise's height between its reports, and from its last report on to now that report's figure", () => {
+    const running: SessionRec = {
+      id: "s-running",
+      agentId: "green-r",
+      role: "GREEN",
+      lane: "role:GREEN",
+      startedAt: at(0),
+      status: "running",
+      cr: "CR-C",
+      cost: billed(0.5),
+      spend: [
+        { at: at(10), cost: billed(0.2) },
+        { at: at(30), cost: billed(0.5) },
+      ],
+    };
+    const by = (when: number): SpendAt | null => L.timelineSpendAt(running, when, NOW, WHOLE);
+    expectRiseHeight(by(at(5)), 0.1, "half way to its first report");
+    expectRiseHeight(by(at(20)), 0.35, "half way between its reports");
+    expect(by(at(30))).toEqual({ usd: 0.5, approx: false });
+    expect(by(at(100)), "its last report still stands").toEqual({ usd: 0.5, approx: false });
+    expect(by(NOW)).toEqual({ usd: 0.5, approx: false });
+  });
+
+  test("an abandoned session: the rise's height between its reports, and its last report from then on, past its end", () => {
     const lost: SessionRec = {
       id: "s-lost",
       agentId: "lost-1",
@@ -114,8 +188,9 @@ describe("a session's spend at a moment is its last report at or before it", () 
         { at: at(20), cost: billed(0.4) },
       ],
     };
-    expect(L.timelineSpendAt(lost, at(15), NOW, WHOLE)).toEqual({ usd: 0.2, approx: false });
-    expect(L.timelineSpendAt(lost, at(25), NOW, WHOLE)).toEqual({ usd: 0.4, approx: false });
+    expectRiseHeight(L.timelineSpendAt(lost, at(15), NOW, WHOLE), 0.3, "half way between its reports");
+    expect(L.timelineSpendAt(lost, at(20), NOW, WHOLE)).toEqual({ usd: 0.4, approx: false });
+    expect(L.timelineSpendAt(lost, at(25), NOW, WHOLE), "from its last report on").toEqual({ usd: 0.4, approx: false });
     expect(L.timelineSpendAt(lost, at(90), NOW, WHOLE)).toEqual({ usd: 0.4, approx: false });
   });
 });
@@ -158,10 +233,12 @@ describe("a session of unknown cost", () => {
 });
 
 describe("the spend of all by then is summed by kind, as the summary sums it", () => {
-  test("at T+60: what RED and GREEN reported, the orchestrator's share, and GREEN's lost session unknown", () => {
+  test("at T+60: RED's $1.40 and $0.60, GREEN's rise towards its $2.72, approximate, the orchestrator's share, and GREEN's lost session unknown", () => {
+    // s-red-1 ended at $1.40; s-red-2 reports $0.60 at T+60 itself; s-green-1,
+    // T+40 → T+80, is 20 of its 30 minutes to its $2.72 report: $1.8133.
     expect(L.timelineSpendSumAt(RECORDS.sessions.filter((s) => s.cr === "CR-C" || s.id === "s-orch"), at(60), NOW, WHOLE)).toEqual({
       costs: [
-        { source: "board", notional: false, usd: 2, approx: false },
+        { source: "board", notional: false, usd: 3.81, approx: true },
         { source: "harness", notional: false, usd: 1.04, approx: true },
       ],
       unpriced: 1,

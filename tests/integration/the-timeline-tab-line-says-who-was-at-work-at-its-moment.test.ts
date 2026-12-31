@@ -1,8 +1,9 @@
 // The orange line's label agrees with the records at its moment, at every
 // level. It says the time (with the day once the view is over a day long) and
 // the spend in all by then of the scope on show, each kind of cost apart as
-// the summary has them, approximate (~) where a session's reports are gone,
-// and how many costs are unknown. For a CR, and closer: who was at work and
+// the summary has them, approximate (~) where any part is the height of the
+// rise the chart draws between two reports or where a session's reports are
+// gone, and how many costs are unknown. For a CR, and closer: who was at work and
 // on what (role, its cycle), what each had spent by then, and what the other
 // lanes were doing in their lane's words; more than fits, the first by lane,
 // then "and N more". For a wave or a release: how many CRs were at work, and
@@ -50,13 +51,16 @@ const drawnLanes = (): string[] => all("timeline-lane", timelinePane()).map((l) 
 const notNamed = (): number => Number(inLabel("timeline-line-more")[0]?.getAttribute("data-count") ?? 0);
 
 describe("for a CR, the label says the time, the spend by then, and each lane at that moment", () => {
-  test("at 12:30 (T+60): the time alone, $2.00 billed, the orchestrator's ~$1.04, one cost unknown", async () => {
+  // At T+60 GREEN's first session (T+40 → T+80, $2.72 reported at T+70) is
+  // 20 of its 30 minutes up its rise: ~$1.81. RED's second reports $0.60 at
+  // T+60 itself, and its first ended at $1.40: billed ~$3.81 in all.
+  test("at 12:30 (T+60): the time alone, ~$3.81 billed with GREEN's rise in it, the orchestrator's ~$1.04, one cost unknown", async () => {
     await open();
     await hover(at(60));
     expect(theTime()).toContain(clockIn(at(60)));
     expect(theTime(), "a view of hours names no day").not.toContain(dayIn(at(60)));
     expect(costs()).toEqual([
-      { source: "board", approx: "false", says: expect.stringMatching(/^\$2\.00/) },
+      { source: "board", approx: "true", says: expect.stringMatching(/^~\$3\.81/) },
       { source: "harness", approx: "true", says: expect.stringMatching(/^~\$1\.04/) },
     ]);
     expect(unpriced()).toBe(1);
@@ -65,15 +69,16 @@ describe("for a CR, the label says the time, the spend by then, and each lane at
     for (const later of ["$1.20", "$3.38", "$2.72", "$4.72"]) expect(all_, `nothing not yet spent: ${later}`).not.toContain(later);
   });
 
-  test("at 12:30: RED at work on its cycle with what it had spent, GREEN's two with $0.00 and an unknown cost, the orchestrator's share", async () => {
+  test("at 12:30: RED at work on its cycle with what it had spent, GREEN's two with its rise's ~$1.81 and an unknown cost, the orchestrator's share", async () => {
     await open();
     await hover(at(60));
     const red = laneSays("role:RED");
     for (const word of ["RED", "1309", "$0.60"]) expect(red).toContain(word);
     expect(red, "its first session's cost is not RED's spend now").not.toContain("$1.40");
     const green = laneSays("role:GREEN");
-    for (const word of ["GREEN", "1309", "$0.00", "cost unknown"]) expect(green).toContain(word);
+    for (const word of ["GREEN", "1309", "~$1.81", "cost unknown"]) expect(green).toContain(word);
     expect(green, "not its final cost").not.toContain("$2.72");
+    expect(green, "no $0.00 while its rise stands beside it").not.toContain("$0.00");
     expect(laneSays(ORCH_LANE)).toContain("$1.04");
   });
 
@@ -115,7 +120,7 @@ describe("for a CR, the label says the time, the spend by then, and each lane at
 });
 
 describe("for a wave or a release, the label counts the CRs at work and says which roles on which", () => {
-  /** CR-D of wave 13 at work beside CR-C: a RED session T+55 → T+75, $0.10 reported at T+58. */
+  /** CR-D of wave 13 at work beside CR-C: a RED session T+55 → T+75, $0.10 reported at T+58, its cost $0.30. */
   function twoCrs(): TimelineBoard {
     const board = defaultBoard();
     board.records.sessions.push({
@@ -150,7 +155,9 @@ describe("for a wave or a release, the label counts the CRs at work and says whi
     expect(says(items[1]!)).toContain("RED");
     expect(says(items[1]!)).not.toContain("GREEN");
     expect(inLabel("timeline-line-lane"), "a wave's label names CRs, not lanes").toEqual([]);
-    expect(costs().map((c) => c.says.match(/^~?\$\d+\.\d\d/)?.[0]), "CR-D's $0.10 with CR-C's $2.00").toEqual(["$2.10", "~$1.04"]);
+    // CR-D at T+60 is 2 of the 17 minutes from its $0.10 report up to its
+    // $0.30 at its end, ~$0.1235, with CR-C's ~$3.8133.
+    expect(costs().map((c) => c.says.match(/^~?\$\d+\.\d\d/)?.[0]), "CR-D's rise with CR-C's").toEqual(["~$3.94", "~$1.04"]);
   });
 
   test("the release, two days long, names the day with the time; two days back one CR was at work, CR-A with RED", async () => {
