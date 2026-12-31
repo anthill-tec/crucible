@@ -390,10 +390,12 @@ def held_kinds(axi):
 
 def unfilled_held(command, verbs, axi):
     """The placeholders `command` leaves in a slot whose value `axi` holds,
-    as `(slot kind, word)`."""
+    as `(slot kind, word)`. `<orchestrator>` is no such slot: the answer
+    holds its caller's id, never the orchestrator's."""
     held = held_kinds(axi)
     return [(kind, word) for kind, word in _slots(command, verbs)
-            if kind in held and _PLACEHOLDER.search(word)]
+            if kind in held and _PLACEHOLDER.search(word)
+            and word != ORCHESTRATOR_PLACEHOLDER]
 
 
 # A method and a path, or an `/api/v2/` path that no `http(s)://host` carries.

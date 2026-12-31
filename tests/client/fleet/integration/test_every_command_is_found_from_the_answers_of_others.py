@@ -84,6 +84,10 @@ from tests.client.project_create_harness import ScratchFleet
 from tests.client.real_board import RealBoard, RecordingProxy
 from tests.client.stand_in_dispatcher import answer_busy
 
+#: The verbs whose caller acts as the orchestrator: its commands, its
+#: records, and the plan quota its dispatcher reports.
+ORCHESTRATORS_VERBS = ORCHESTRATORS_COMMANDS | {"orchestrator-event", "quota"}
+
 #: The command a client is given after the walk was written: no answer names it.
 ADDED_VERB = "widget-sweep"
 ADDED_ON = "python"
@@ -413,26 +417,49 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                 self.assertEqual(registered[0].axi.get("context", {}).get("projectKey"),
                                  created[0].axi.get("projectKey"), registered[0].where())
 
+    def orchestrators_lines(self, stack, orchestrators_verb):
+        """`[(answer, caller, command)]`: each orchestrator's command named in
+        the answer to a caller that is not the walk's orchestrator, the call
+        itself an orchestrator's verb (`orchestrators_verb`) or another."""
+        verbs = self.walks[stack].verbs
+        found = []
+        for answer in self.answers(stack):
+            caller = _agent_of(answer.argv)
+            called_orchestrators = bool(answer.called) and answer.called[0] in ORCHESTRATORS_VERBS
+            if caller is None or caller == ORCHESTRATOR or \
+                    called_orchestrators != orchestrators_verb:
+                continue
+            found += [(answer, caller, command) for command in answer.named
+                      if command.verb in ORCHESTRATORS_COMMANDS and command.verb in verbs
+                      and "--help" not in command.words]
+        return found
+
     def test_an_orchestrators_command_offered_to_an_agent_names_the_orchestrator(self):
+        # Who calls an orchestrator's verb acts as the orchestrator: the
+        # answers of the other verbs are the ones offered to an agent.
         for stack in CLIENT_SCRIPTS:
             with self.subTest(client=stack):
-                verbs = self.walks[stack].verbs
-                wrong, seen = [], 0
-                for answer in self.answers(stack):
-                    caller = _agent_of(answer.argv)
-                    if caller is None or caller == ORCHESTRATOR:
-                        continue
-                    for command in answer.named:
-                        if command.verb not in ORCHESTRATORS_COMMANDS or \
-                                command.verb not in verbs or "--help" in command.words:
-                            continue
-                        seen += 1
-                        agent = _agent_of(command.words)
-                        says = "orchestrator" in command.line.partition(" — ")[2].lower()
-                        if agent != ORCHESTRATOR_PLACEHOLDER or not says:
-                            wrong.append(f"`{command.line}` (--agent {agent!r}) to {caller}: "
-                                         f"{answer.where()}")
-                self.assertEqual(wrong, [], f"{len(wrong)} of {seen}:\n" + "\n".join(wrong))
+                found = self.orchestrators_lines(stack, orchestrators_verb=False)
+                wrong = []
+                for answer, caller, command in found:
+                    agent = _agent_of(command.words)
+                    says = "orchestrator" in command.line.partition(" — ")[2].lower()
+                    if agent != ORCHESTRATOR_PLACEHOLDER or not says:
+                        wrong.append(f"`{command.line}` (--agent {agent!r}) to {caller}: "
+                                     f"{answer.where()}")
+                self.assertEqual(wrong, [], f"{len(wrong)} of {len(found)}:\n" + "\n".join(wrong))
+
+    def test_an_orchestrators_verb_answers_with_its_callers_own_id(self):
+        # The one rule beside it: an orchestrator's verb answers its caller,
+        # whoever it is, with the caller's own id, and no further request.
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                found = self.orchestrators_lines(stack, orchestrators_verb=True)
+                wrong = [f"`{command.line}` to {caller}: {answer.where()}"
+                         for answer, caller, command in found
+                         if _agent_of(command.words) != caller]
+                self.assertGreater(len(found), 0, f"{stack}: an agent's orchestrator verb")
+                self.assertEqual(wrong, [], f"{len(wrong)} of {len(found)}:\n" + "\n".join(wrong))
 
     def test_a_tier_is_offered_only_where_the_project_declares_its_target(self):
         # The tiers the scratch projects declare no target for, by the
