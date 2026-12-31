@@ -82,8 +82,18 @@ Step("its release holds the CR whose work moved between lanes, with messages to 
   const p = partiesOf(key);
   // Three of Genesis's within 40 seconds at 115m: one joined arrow.
   const joined: LinkMessageRec[] = [0, 20, 40].map((s, i) => linkMessage(500 + i, 115 * MINUTE + s * SECOND, p.genesis(), [p.us("to")], `quick ${i + 1}`));
-  await answerOnQueue(page, request, world, linkRecords(key, [...linkScene(key), ...joined]), defaultExtents()["cr:CR-C"]!);
+  // An exchange with Genesis within 40 seconds at 75m, both ways: one arrow,
+  // 2 arriving at our lane, 1 at the folded other projects'.
+  const exchange: LinkMessageRec[] = [
+    linkMessage(510, EXCHANGE_AT, p.genesis(), [p.us("to")], "Genesis asks"),
+    linkMessage(511, EXCHANGE_AT + 20 * SECOND, p.us(), [p.genesis("to")], "we answer"),
+    linkMessage(512, EXCHANGE_AT + 40 * SECOND, p.genesis(), [p.us("to")], "Genesis asks again"),
+  ];
+  await answerOnQueue(page, request, world, linkRecords(key, [...linkScene(key), ...joined, ...exchange]), defaultExtents()["cr:CR-C"]!);
 });
+
+/** The exchange both ways, as an offset from T. */
+const EXCHANGE_AT = 75 * MINUTE;
 
 /** The nine hours start ten hours before T, so they end before the page's now. */
 const NINE_START = T - 10 * HOUR;
@@ -122,12 +132,22 @@ interface ArrowRead {
   at: number;
   count: number;
   session: string | null;
+  /** The head at the receiver's lane: the only head, or the one whose `data-lane` is `to`. */
   head: Box | null;
-  numberBox: Box | null;
+  /** Every head, with the lane its `data-lane` names (null for none). */
+  heads: Array<{ lane: string | null; box: Box | null }>;
+  /** Every number, beside which head (`data-lane`), what it says, where, and whether it can be read. */
+  numbers: NumberRead[];
+}
+
+interface NumberRead {
+  lane: string | null;
+  text: string;
+  box: Box | null;
   /** Whether what the browser shows at the number's middle and near each corner is the number. */
-  numberOnTop: boolean;
+  onTop: boolean;
   /** Whether the number's words fit its box. */
-  numberWhole: boolean;
+  whole: boolean;
 }
 
 /** Every arrow drawn. Self-contained: it runs in the page. */
@@ -137,11 +157,10 @@ function readArrows(): ArrowRead[] {
     const b = el.getBoundingClientRect();
     return b.width === 0 && b.height === 0 ? null : { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
   };
-  return Array.from(document.querySelectorAll('[data-testid="timeline-link"]')).map((el) => {
-    const count = el.querySelector('[data-testid="timeline-link-count"]') as HTMLElement | null;
+  const readNumber = (count: HTMLElement) => {
     const nb = boxOf(count);
     let onTop = false;
-    if (count !== null && nb !== null) {
+    if (nb !== null) {
       const inset = 1;
       const points = [
         [(nb.left + nb.right) / 2, (nb.top + nb.bottom) / 2],
@@ -156,16 +175,27 @@ function readArrows(): ArrowRead[] {
       });
     }
     return {
+      lane: count.getAttribute("data-lane"),
+      text: (count.textContent ?? "").trim(),
+      box: nb,
+      onTop,
+      whole: count.scrollWidth <= count.clientWidth + 0.5 && count.scrollHeight <= count.clientHeight + 0.5,
+    };
+  };
+  return Array.from(document.querySelectorAll('[data-testid="timeline-link"]')).map((el) => {
+    const to = el.getAttribute("data-to") ?? "";
+    const heads = Array.from(el.querySelectorAll('[data-testid="timeline-link-head"]'), (h) => ({ lane: h.getAttribute("data-lane"), box: boxOf(h) }));
+    const head = heads.length === 1 ? heads[0]! : heads.find((h) => h.lane === to);
+    return {
       kind: el.getAttribute("data-kind") ?? "",
       from: el.getAttribute("data-from") ?? "",
-      to: el.getAttribute("data-to") ?? "",
+      to,
       at: Number(el.getAttribute("data-at")),
       count: Number(el.getAttribute("data-count")),
       session: el.getAttribute("data-link-session"),
-      head: boxOf(el.querySelector('[data-testid="timeline-link-head"]')),
-      numberBox: nb,
-      numberOnTop: onTop,
-      numberWhole: count === null ? false : count.scrollWidth <= count.clientWidth + 0.5 && count.scrollHeight <= count.clientHeight + 0.5,
+      head: head?.box ?? null,
+      heads,
+      numbers: Array.from(el.querySelectorAll('[data-testid="timeline-link-count"]'), (c) => readNumber(c as HTMLElement)),
     };
   });
 }
@@ -196,10 +226,16 @@ Step("each arrow's head stands at its receiver's lane, on its session's row", as
   for (const a of arrows) {
     const what = `the ${a.kind} from ${a.from} to ${a.to} at ${String(a.at)}`;
     expect(a.head, `${what} has a head`).not.toBeNull();
-    const lane = lanes[a.to];
-    expect(lane, `${what}: its receiver's lane stands`).toBeDefined();
-    const y = middleY(a.head!);
-    expect.soft(y >= lane!.top - STILL && y <= lane!.bottom + STILL, `${what}: its head stands in its receiver's lane`).toBe(true);
+    // An arrow both ways has a head at each end, each standing in the lane
+    // its data-lane names; one all one way, its head in its receiver's lane.
+    const ends = a.heads.length === 1 ? [{ lane: a.to, box: a.head }] : a.heads;
+    for (const end of ends) {
+      const lane = lanes[end.lane ?? ""];
+      expect(lane, `${what}: the lane of its head at ${String(end.lane)} stands`).toBeDefined();
+      expect(end.box, `${what}: its head at ${String(end.lane)} is drawn`).not.toBeNull();
+      const y = middleY(end.box!);
+      expect.soft(y >= lane!.top - STILL && y <= lane!.bottom + STILL, `${what}: its head stands in ${String(end.lane)}'s lane`).toBe(true);
+    }
   }
   // GREEN has two rows: each start's head is on its own session's row.
   for (const [mine, other] of [
@@ -221,10 +257,76 @@ Step("each joined arrow's number is legible, covered by nothing", async ({ page 
   expect(arrows.length, "Genesis's three quick messages are one joined arrow").toBeGreaterThanOrEqual(1);
   for (const a of arrows) {
     const what = `the arrow of ${String(a.count)} from ${a.from} at ${String(a.at)}`;
-    expect(a.numberBox, `${what} shows its number`).not.toBeNull();
-    expect.soft(a.numberOnTop, `${what}: nothing covers its number`).toBe(true);
-    expect.soft(a.numberWhole, `${what}: its number is whole in its box`).toBe(true);
+    expect(a.numbers.length, `${what} shows its number`).toBeGreaterThanOrEqual(1);
+    for (const n of a.numbers) {
+      expect(n.box, `${what} shows its number beside ${String(n.lane)}`).not.toBeNull();
+      expect.soft(n.onTop, `${what}: nothing covers its number ${n.text}`).toBe(true);
+      expect.soft(n.whole, `${what}: its number ${n.text} is whole in its box`).toBe(true);
+    }
   }
+});
+
+const touches = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+Step("the exchange both ways with Genesis is one arrow, a head on each of its lanes and beside each the number that arrive there, legible and covered by nothing", async ({ page }) => {
+  const arrows = await page.evaluate(readArrows);
+  const { lanes } = await page.evaluate(readLanes);
+  const pair = (a: ArrowRead) => [a.from, a.to].sort().join(" <> ");
+  const ours = ["orchestrator:orch-1", "projects"].sort().join(" <> ");
+  const exchange = arrows.filter((a) => a.kind === "message" && pair(a) === ours && a.at >= T + EXCHANGE_AT && a.at <= T + EXCHANGE_AT + 40 * SECOND);
+  // Soft, so the scenario's next steps still run and say what they find.
+  expect
+    .soft(
+      exchange.map((a) => ({ from: a.from, to: a.to, at: a.at - T, count: a.count })),
+      "one arrow for the three, at the first's place",
+    )
+    .toEqual([{ from: "projects", to: "orchestrator:orch-1", at: EXCHANGE_AT, count: 3 }]);
+  if (exchange.length !== 1) return;
+  const a = exchange[0]!;
+  expect.soft(a.heads.map((h) => h.lane).sort(), "a head at each end").toEqual(["orchestrator:orch-1", "projects"]);
+  for (const h of a.heads) {
+    const lane = lanes[h.lane ?? ""];
+    expect.soft(lane, `the lane of its head at ${String(h.lane)} stands`).toBeDefined();
+    expect.soft(h.box, `its head at ${String(h.lane)} is drawn`).not.toBeNull();
+    if (lane === undefined || h.box === null) continue;
+    const y = middleY(h.box);
+    expect
+      .soft(y >= lane.top - STILL && y <= lane.bottom + STILL, `its head at ${String(h.lane)} stands in that lane, at y ${y.toFixed(1)}, the lane ${lane.top.toFixed(1)}–${lane.bottom.toFixed(1)}`)
+      .toBe(true);
+  }
+  expect.soft(
+    a.numbers.map((n) => [n.lane, n.text]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    "beside each head, the number that arrive there",
+  ).toEqual([
+    ["orchestrator:orch-1", "2"],
+    ["projects", "1"],
+  ]);
+  const heads = arrows.flatMap((x) => x.heads.flatMap((h) => (h.box === null ? [] : [h.box])));
+  const numbers = arrows.flatMap((x) => x.numbers);
+  for (const n of a.numbers) {
+    const what = `the number ${n.text} beside ${String(n.lane)}`;
+    expect.soft(n.box, `${what} is drawn`).not.toBeNull();
+    if (n.box === null) continue;
+    expect.soft(n.onTop, `${what}: nothing covers it`).toBe(true);
+    expect.soft(n.whole, `${what}: it is whole in its box`).toBe(true);
+    expect.soft(heads.filter((h) => touches(n.box!, h)).length, `${what} covers no head`).toBe(0);
+    expect.soft(numbers.filter((m) => m !== n && m.box !== null && touches(n.box!, m.box)).length, `${what} covers no other number`).toBe(0);
+  }
+});
+
+Step("the folded lane of other projects stands at least 90 px under the lane above it, from line to line", async ({ page }) => {
+  const read = await page.evaluate(() => {
+    const lanes = Array.from(document.querySelectorAll('[data-testid="timeline-lane"]'));
+    const at = lanes.findIndex((l) => l.getAttribute("data-lane") === "projects");
+    const lineTops = (l: Element | undefined) => (l === undefined ? [] : Array.from(l.querySelectorAll(".app-tl-line"), (x) => x.getBoundingClientRect().top));
+    return { at, above: lanes[at - 1]?.getAttribute("data-lane") ?? null, aboveLines: lineTops(lanes[at - 1]), foldLines: lineTops(lanes[at]) };
+  });
+  expect(read.at, "the other projects are folded into one lane, under another").toBeGreaterThan(0);
+  expect(read.aboveLines.length, `${String(read.above)} has its line`).toBeGreaterThan(0);
+  expect(read.foldLines.length, "the folded lane has its line").toBe(1);
+  const gap = read.foldLines[0]! - Math.max(...read.aboveLines);
+  // Soft, so the scenario's next steps still run and say what they find.
+  expect.soft(gap, `from ${String(read.above)}'s line to the folded lane's: ${gap.toFixed(1)} px`).toBeGreaterThanOrEqual(90);
 });
 
 Step("where the VERIFY start passes over the GREEN run, the run takes the click", async ({ page }) => {
@@ -256,24 +358,39 @@ Step("where the VERIFY start passes over the GREEN run, the run takes the click"
 
 // ── nine hours ──────────────────────────────────────────────────────────────
 
-Step("no two arrows of the same kind, lanes and direction stand within 14 px of each other, and their numbers add up to 105", async ({ page }) => {
-  await expect(page.getByTestId("timeline-view")).toBeVisible();
+Step("I open the timeline's folded other projects", async ({ page }) => {
+  const fold = page.getByTestId("timeline-projects-fold");
+  await expect(fold, "the other projects are folded into one lane").toHaveCount(1);
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
   await settled(page);
-  const arrows = (await page.evaluate(readArrows)).filter((a) => a.kind === "message");
-  expect(arrows.reduce((n, a) => n + a.count, 0), "the numbers add up").toBe(NINE_HOURS_ARROWS);
-  expect(arrows.length, "some are joined").toBeLessThan(NINE_HOURS_ARROWS);
-  const tooClose: string[] = [];
-  for (let i = 0; i < arrows.length; i++) {
-    for (let j = i + 1; j < arrows.length; j++) {
-      const [a, b] = [arrows[i]!, arrows[j]!];
-      if (a.kind !== b.kind || a.from !== b.from || a.to !== b.to) continue;
-      expect(a.head !== null && b.head !== null, "each arrow has a head").toBe(true);
-      const apart = Math.abs(middleX(a.head!) - middleX(b.head!));
-      if (apart < 14) tooClose.push(`${a.from}→${a.to} at ${String(a.at)} and ${String(b.at)}: ${apart.toFixed(1)} px`);
-    }
-  }
-  expect(tooClose).toEqual([]);
 });
+
+Step(
+  "no two arrows of the same kind between the same two lanes stand within 14 px of each other in either direction, and their numbers with the lone arrows add up to 105",
+  async ({ page }) => {
+    await expect(page.getByTestId("timeline-view")).toBeVisible();
+    await settled(page);
+    const arrows = (await page.evaluate(readArrows)).filter((a) => a.kind === "message");
+    expect(arrows.reduce((n, a) => n + a.count, 0), "the arrows stand for 105").toBe(NINE_HOURS_ARROWS);
+    const said = arrows.reduce((n, a) => n + (a.count === 1 ? 1 : a.numbers.reduce((m, x) => m + Number(x.text), 0)), 0);
+    expect(said, "the numbers shown, with the lone arrows, make 105").toBe(NINE_HOURS_ARROWS);
+    expect(arrows.length, "some are joined").toBeLessThan(NINE_HOURS_ARROWS);
+    const pair = (a: ArrowRead) => [a.from, a.to].sort().join(" <> ");
+    const tooClose: string[] = [];
+    for (let i = 0; i < arrows.length; i++) {
+      for (let j = i + 1; j < arrows.length; j++) {
+        const [a, b] = [arrows[i]!, arrows[j]!];
+        if (a.kind !== b.kind || pair(a) !== pair(b)) continue;
+        expect(a.head !== null && b.head !== null, "each arrow has a head").toBe(true);
+        const apart = Math.abs(middleX(a.head!) - middleX(b.head!));
+        if (apart < 14) tooClose.push(`${a.from}→${a.to} at ${String(a.at)} and ${b.from}→${b.to} at ${String(b.at)}: ${apart.toFixed(1)} px`);
+      }
+    }
+    expect.soft(tooClose, "soft, so the scenario goes on to the 90 px and the unfolded lanes").toEqual([]);
+  },
+);
 
 // ── the scope lists ─────────────────────────────────────────────────────────
 

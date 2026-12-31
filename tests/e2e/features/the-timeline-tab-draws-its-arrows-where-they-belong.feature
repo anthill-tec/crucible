@@ -2,10 +2,16 @@ Feature: the Timeline tab draws its arrows where they belong
 
   Each start, report back and message is an arrow whose head stands at the
   lane of who received it, on its session's row where the lane has several.
-  A joined arrow's number can be read: nothing covers it. An arrow never
-  takes a click meant for a run beneath it. Over nine hours with 105 message
-  arrows, no two arrows of the same kind, lanes and direction stand within
-  14 px of each other, and their numbers add up to 105. An open scope list
+  Arrows of the same kind between the same two lanes join whichever way they
+  point: one both ways has a head on each of its lanes and beside each the
+  number that arrive there. A joined arrow's numbers can be read: nothing
+  covers them, and they cover no head and no other number. The folded lane of
+  other projects stands at least 90 px under the lane above it, from line to
+  line, so the numbers at both ends have air. An arrow never takes a click
+  meant for a run beneath it. Over nine hours with 105 message arrows,
+  folded and unfolded, no two arrows of the same kind between the same two
+  lanes stand within 14 px of each other in either direction, and their
+  numbers with the lone arrows add up to 105. An open scope list
   hangs from its own chip, its left edge at the chip's, or as near as keeps
   it whole within the window.
 
@@ -27,6 +33,8 @@ Feature: the Timeline tab draws its arrows where they belong
     And I switch the timeline's agent links on
     Then each arrow's head stands at its receiver's lane, on its session's row
     And each joined arrow's number is legible, covered by nothing
+    And the exchange both ways with Genesis is one arrow, a head on each of its lanes and beside each the number that arrive there, legible and covered by nothing
+    And the folded lane of other projects stands at least 90 px under the lane above it, from line to line
     And where the VERIFY start passes over the GREEN run, the run takes the click
 
     Examples:
@@ -34,13 +42,16 @@ Feature: the Timeline tab draws its arrows where they belong
       | 1   | this machine's font |
       | 2   | DejaVu Sans Mono    |
 
-  Scenario: over nine hours with 105 message arrows, no two arrows of the same kind, lanes and direction stand within 14 px of each other
+  Scenario: over nine hours with 105 message arrows, folded and unfolded, no two arrows of the same kind between the same two lanes stand within 14 px of each other in either direction
     Given a project named "Timeline Nine Hours Project" is registered
     And its release holds a CR of nine hours with 105 message arrows
     And the viewport is 1440x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
-    Then no two arrows of the same kind, lanes and direction stand within 14 px of each other, and their numbers add up to 105
+    Then no two arrows of the same kind between the same two lanes stand within 14 px of each other in either direction, and their numbers with the lone arrows add up to 105
+    And the folded lane of other projects stands at least 90 px under the lane above it, from line to line
+    When I open the timeline's folded other projects
+    Then no two arrows of the same kind between the same two lanes stand within 14 px of each other in either direction, and their numbers with the lone arrows add up to 105
 
   Scenario: each scope chip's list hangs from its own chip
     Given a project named "Timeline Scope Chips Project" is registered
