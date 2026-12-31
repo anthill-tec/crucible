@@ -3106,3 +3106,146 @@ export function timelineJoinLinks(links, view, widthPx) {
   }
   return groups;
 }
+
+/** The orange line's ticks, finest first. */
+const TIMELINE_LINE_TICKS = [1_000, 10_000, MINUTE_MS, 15 * MINUTE_MS, HOUR_MS];
+
+/**
+ * The orange line's tick: the smallest of 1 s, 10 s, 1 min, 15 min and 1 h
+ * that is at least three quarters of a pixel wide on a chart `widthPx` wide
+ * showing `viewMs`; 1 h when none is.
+ */
+export function timelineLineTick(viewMs, widthPx) {
+  return TIMELINE_LINE_TICKS.find((t) => (t * widthPx) / viewMs >= 0.75) ?? HOUR_MS;
+}
+
+/** The whole tick of the zone's clock nearest `at`. */
+export function timelineLineSnap(at, tickMs, timeZone) {
+  const offset = zoneOffset(at, timeZone);
+  return Math.round((at + offset) / tickMs) * tickMs - offset;
+}
+
+/** `at` held between the board's first record and now. */
+export function timelineLineClamp(at, first, now) {
+  return Math.min(now, Math.max(first, at));
+}
+
+/** `{ day, hour, minute }` of `at` on the zone's clock. */
+export function timelineLineParts(at, timeZone) {
+  const { day, clock } = zonedReading(at, timeZone);
+  return { day, hour: Number(clock.slice(0, 2)), minute: Number(clock.slice(3, 5)) };
+}
+
+/**
+ * The moment a day, hour and minute name on the zone's clock, at the minute's
+ * first second: of an hour that comes twice the first of the two; of an hour
+ * that doesn't come, the next that does, at the same minute.
+ */
+export function timelineLineFromParts({ day, hour, minute }, timeZone) {
+  const [y, m, d] = day.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  const before = naive - zoneOffset(naive - 14 * HOUR_MS, timeZone);
+  const after = naive - zoneOffset(naive + 14 * HOUR_MS, timeZone);
+  const reads = (at) => {
+    const p = timelineLineParts(at, timeZone);
+    return p.day === day && p.hour === hour && p.minute === minute;
+  };
+  const found = [before, after].sort((a, b) => a - b).find(reads);
+  return found ?? before;
+}
+
+/**
+ * One arrow of the line's row: an hour and a minute are their own length of
+ * time; a day is the calendar's, at the same hour, minute and second.
+ */
+export function timelineLineStep(at, unit, by, timeZone) {
+  if (unit === "minute") return at + by * MINUTE_MS;
+  if (unit === "hour") return at + by * HOUR_MS;
+  const parts = timelineLineParts(at, timeZone);
+  const [y, m, d] = parts.day.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10);
+  const seconds = ((at % MINUTE_MS) + MINUTE_MS) % MINUTE_MS;
+  return timelineLineFromParts({ day: next, hour: parts.hour, minute: parts.minute }, timeZone) + seconds;
+}
+
+/**
+ * A session's spend by `at`, `{ usd, approx }`: nothing before or at its
+ * start; its cost from its end (now while open) on; between, its last report
+ * at or before `at`, or, where its reports are gone, its share of the straight
+ * rise, approximate. Null once a session of unknown cost has begun.
+ */
+export function timelineSpendAt(session, at, now, telemetryWholeSince) {
+  if (at < session.startedAt) return { usd: 0, approx: false };
+  if (session.cost === undefined || session.cost === null) return null;
+  if (at === session.startedAt) return { usd: 0, approx: false };
+  const end = session.endedAt ?? now;
+  if (at >= end) return { usd: session.cost.usd, approx: false };
+  const { rise, points } = timelineSpendRise(session, now, telemetryWholeSince);
+  if (rise === "reported") {
+    const last = points.slice(0, -1).filter((p) => p.at <= at).at(-1);
+    return { usd: last?.usd ?? 0, approx: false };
+  }
+  return { usd: (session.cost.usd * (at - session.startedAt)) / (end - session.startedAt), approx: true };
+}
+
+/**
+ * The spend of `sessions` by `at`, as the summary sums it: one sum for each
+ * kind of cost of the sessions begun by then, in the board's order, to the
+ * cent, approximate where any part is a straight share; how many of them are
+ * of unknown cost.
+ */
+export function timelineSpendSumAt(sessions, at, now, telemetryWholeSince) {
+  const costs = [];
+  let unpriced = 0;
+  for (const s of sessions) {
+    if (at < s.startedAt) continue;
+    const spent = timelineSpendAt(s, at, now, telemetryWholeSince);
+    if (spent === null) {
+      unpriced += 1;
+      continue;
+    }
+    const held = costs.find((c) => c.source === s.cost.source && c.notional === s.cost.notional);
+    if (held !== undefined) {
+      held.usd += spent.usd;
+      held.approx = held.approx || spent.approx;
+    } else costs.push({ ...s.cost, usd: spent.usd, approx: spent.approx });
+  }
+  costs.sort((a, b) => costRank(a) - costRank(b));
+  for (const c of costs) c.usd = Math.round(c.usd * 100) / 100;
+  return { costs, unpriced };
+}
+
+/** The sessions at work at `at`, in the order they began: from the start to just before the end; one open to now. */
+export function timelineAtWork(sessions, at, now) {
+  return sessions
+    .filter((s) => s.startedAt <= at && (s.endedAt === undefined || s.endedAt === null ? at <= now : at < s.endedAt))
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/** The CRs at work at `at`, in the order their first session then at work began, each with its roles once. */
+export function timelineCrsAtWork(sessions, at, now) {
+  const out = [];
+  for (const s of timelineAtWork(sessions, at, now)) {
+    if (typeof s.cr !== "string" || s.cr === "") continue;
+    let held = out.find((c) => c.cr === s.cr);
+    if (held === undefined) {
+      held = { cr: s.cr, roles: [] };
+      out.push(held);
+    }
+    if (!held.roles.includes(s.role)) held.roles.push(s.role);
+  }
+  return out;
+}
+
+/**
+ * What a lane says at `at` within `scope`, in its own words: null while one
+ * of its sessions in the scope is at work; else idle between two of them, or
+ * its word then (not started, done, abandoned, end unknown).
+ */
+export function timelineLaneWordAt(sessions, scope, at, now, runs = []) {
+  const inScope = sessions.filter((s) => s.startedAt < scope.last && (s.endedAt ?? now) > scope.first);
+  if (timelineAtWork(inScope, at, now).length > 0) return null;
+  if (timelineIdleSpells(inScope, now).some((i) => at >= i.start && at < i.end)) return "idle";
+  const word = timelineLaneWords(inScope, scope, now, runs).find((w) => at >= w.start && at <= w.end);
+  return word?.word ?? null;
+}
