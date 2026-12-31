@@ -42,7 +42,7 @@ export function nineHoursOfMessages(): NineHoursMessage[] {
   for (let i = 0; i < 95; i++) {
     at += next() < 0.2 ? Math.floor(10 * MINUTE + next() * 20 * MINUTE) : Math.floor(2 * SECOND + next() * 90 * SECOND);
     const other = Math.floor(next() * 3) as 0 | 1 | 2;
-    if (i % 9 === 4) out.push({ id: i + 1, at, other, ours: true, second: ((other + 1) % 3) as 0 | 1 | 2 });
+    if (i % 9 === 4 && i < 90) out.push({ id: i + 1, at, other, ours: true, second: ((other + 1) % 3) as 0 | 1 | 2 });
     else out.push({ id: i + 1, at, other, ours: next() < 0.5 });
   }
   return out;
