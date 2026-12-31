@@ -22,212 +22,58 @@
 // the fixture's. One clock serves the board and the page; it is set, never
 // slept for. The shell's intervals are held, never armed: the test runs the
 // page's ten-second clock tick itself when time has moved on.
-import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { actThenSettle, unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
-import { send } from "../helpers/run-stream-harness";
-import { planned } from "../helpers/activity-board";
-import { endedSession } from "../helpers/cr-declaration-board";
-import { reportSpend, setLiveness, startedSession } from "../helpers/agent-sessions";
-import { HOUR, MINUTE, ORCH, T0, clock, stopTimelineBoards, timelineBoard, type Board } from "../helpers/timeline-board";
+import { HOUR, MINUTE, clock, stopTimelineBoards } from "../helpers/timeline-board";
 import {
-  KEY,
   NOW,
-  RELEASE,
   TIMELINE_PATH,
   all,
   choose,
-  defaultBoard,
   extentReads,
   frame,
   isDisabled,
-  json,
   laneHolding,
-  mark,
   marks,
   mountTimeline,
   numberAttr,
-  stretchReads,
   timelinePane,
   view,
   zoomButton,
-  type QueueRow,
-  type TimelineBoard,
 } from "../helpers/timeline-tab-board";
 import { billed } from "../helpers/timeline-tab-records";
 import { liveBoard, reachesNow, settleTwice } from "../helpers/timeline-tab-marks";
+import {
+  VERIFY_LAST,
+  expectDrawnToItsLastReport,
+  expectAbandonedAfterIt,
+  expectEndedAtItsLastReport,
+  expectOrchestratorAtWork,
+  fitted,
+  m,
+  onLane,
+  open,
+  readsNow,
+  readsSince,
+  releaseHeldIntervals,
+  reopen,
+  report,
+  reportAndFrame,
+  saysOfTheReviewer,
+  scene,
+  sessionMark,
+  summaryParts,
+  tick,
+} from "../helpers/timeline-lost-agent";
 
-/** The shell's clock tick: the interval of ten seconds that moves a page left open on. */
-const CLOCK_TICK_MS = 10_000;
-
-type Held = { fn: () => unknown; ms: number };
-let held: Held[] = [];
-let restoreTimers: (() => void) | null = null;
-
-// The spy goes on while the page's window stands in for the process's own
-// timers, so it comes off before that window goes: restored after the unmount,
-// it would put the dead window's `setInterval` back over the process's own.
 afterEach(async () => {
-  restoreTimers?.();
-  restoreTimers = null;
-  held = [];
+  releaseHeldIntervals();
   await unmountUi();
   restoreEventSource();
   stopTimelineBoards();
   setSystemTime();
 });
-
-/** Hold every interval the shell asks for: none is armed, each is kept to be run by the test. */
-function holdIntervals(): void {
-  let handle = 0;
-  const spy = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => unknown, ms: number) => {
-    held.push({ fn, ms });
-    handle += 1;
-    return handle;
-  }) as unknown as typeof setInterval);
-  restoreTimers = () => spy.mockRestore();
-}
-
-/** The page's clock tick, once, as the shell would run it, and what it leads to. */
-async function tick(): Promise<void> {
-  const ticks = held.filter((h) => h.ms === CLOCK_TICK_MS);
-  expect(ticks, "the shell asks for one ten-second clock tick").toHaveLength(1);
-  await actThenSettle(() => ticks[0]!.fn());
-  await settleTwice();
-}
-
-/** `n` minutes after T0. */
-const m = (n: number): number => T0 + n * MINUTE;
-
-/** Ten minutes of silence and the board takes a session for lost. */
-const LOST_AFTER = 10 * MINUTE;
-
-const VERIFY_LAST = m(12);
-
-interface Scene {
-  board: Board;
-  orch: string;
-  verify: string;
-  green: string;
-}
-
-/**
- * The board: its orchestrator's session open since m0 and silent since; a
- * reviewer on CR-A from m5, last heard at m12; a coder from m10 on `greenCr`,
- * last heard at m19. With `old`, the release also holds CR-OLD, a RED
- * session's hour of work nine days before, so it can be seen from far out. With
- * `orchCr`, the orchestrator's session is on that CR, as it is while it runs
- * one. The clock left at m19.
- */
-async function scene(name: string, greenCr: string, old = false, orchCr?: string): Promise<Scene> {
-  const board = await timelineBoard(name, [RELEASE]);
-  await setLiveness(board.h, board.key, { t1_ms: 2 * MINUTE, t2_ms: LOST_AFTER, t3_ms: 12 * HOUR });
-  await planned(board, "CR-A", { release: RELEASE, wave: "12" });
-  await planned(board, "CR-B", { release: RELEASE, wave: "12" });
-  if (old) {
-    await planned(board, "CR-OLD", { release: RELEASE, wave: "12" });
-    await endedSession(board.h, board.key, { agentId: "red-old", role: "RED", cr: "CR-OLD", startedAt: m(-9 * 24 * 60), endedAt: m(-9 * 24 * 60 + 60) });
-  }
-  const start = (at: number, body: Record<string, unknown>) => {
-    clock(at);
-    return startedSession(board.h, { projectKey: board.key, ...body });
-  };
-  const orch = await start(m(0), { agentId: ORCH, role: "ORCHESTRATOR", actor: "orchestrator", ...(orchCr !== undefined ? { cr: orchCr } : {}) });
-  const verify = await start(m(5), { agentId: "verify-1", role: "VERIFY", cr: "CR-A" });
-  await report(board, verify, VERIFY_LAST, 0.2);
-  const green = await start(m(10), { agentId: "green-1", role: "GREEN", cr: greenCr });
-  await report(board, green, m(19), 0.3);
-  return { board, orch, verify, green };
-}
-
-/** A spend report of `session` at `at`, through the board's own route: a sign of life. */
-async function report(board: Board, session: string, at: number, costUsd: number): Promise<void> {
-  clock(at);
-  const res = await reportSpend(board.h, { projectKey: board.key, session, spend: { costUsd } });
-  expect(res.status, `spend: ${JSON.stringify(res.body)}`).toBe(200);
-}
-
-/** The page's board: CR-A in progress, CR-B waiting, the timeline's two reads answered by `real` as they stand at the read. */
-function pageBoard(real: Board): TimelineBoard {
-  const row = (cr: string, seq: number, status: string): QueueRow => ({
-    cr,
-    title: `the ${cr} work`,
-    wave: "12",
-    dependsOn: [],
-    status,
-    seq,
-    release: RELEASE,
-    points: 3,
-  });
-  const forward = async (url: URL): Promise<Response> => {
-    const path = url.pathname.replace(`/api/v2/projects/${KEY}/`, `/api/v2/projects/${real.key}/`);
-    const res = await send(real.h, `${path}${url.search}`);
-    const text = await res.text();
-    return json(res.status, JSON.parse(text));
-  };
-  return {
-    ...defaultBoard(),
-    queue: [row("CR-OLD", 5, "COMPLETED"), row("CR-A", 10, "IN_PROGRESS"), row("CR-B", 20, "PENDING")],
-    stretch: (url) => forward(url),
-    extent: (url) => forward(url),
-  };
-}
-
-/** Open the Timeline at `at` on the scene's board, following now. */
-async function open(s: Scene, at: number): Promise<void> {
-  clock(at);
-  await mountTimeline(pageBoard(s.board), TIMELINE_PATH, {}, holdIntervals);
-  await settleTwice();
-  expect(reachesNow(view(), at), "the view opens fitted to CR-A and reaches now").toBe(true);
-}
-
-function sessionMark(id: string): HTMLElement {
-  return mark("timeline-session", "data-session-id", id);
-}
-
-function onLane(testid: string, lane: string): HTMLElement[] {
-  return all(testid, timelinePane()).filter((el) => laneHolding(el) === lane);
-}
-
-/** The reviewer ended at its last report, abandoned, with abandoned written after it on its lane. */
-function expectEndedAtItsLastReport(s: Scene): void {
-  expectDrawnToItsLastReport(s);
-  expectAbandonedAfterIt();
-}
-
-/** The reviewer drawn abandoned, to its last report and no further. */
-function expectDrawnToItsLastReport(s: Scene): void {
-  const verify = sessionMark(s.verify);
-  expect(verify.getAttribute("data-state"), "the reviewer is drawn abandoned").toBe("abandoned");
-  expect(numberAttr(verify, "data-end"), "drawn to its last report, m12, and no further").toBe(VERIFY_LAST);
-}
-
-/**
- * Abandoned written after the reviewer on its lane, from its last report on:
- * where the scope picked runs on past it.
- */
-function expectAbandonedAfterIt(): void {
-  const after = onLane("timeline-abandoned", "role:VERIFY");
-  expect(after, "abandoned is written after it, once").toHaveLength(1);
-  expect(numberAttr(after[0]!, "data-start"), "from its last report on").toBe(VERIFY_LAST);
-}
-
-/** The orchestrator's session at work, with no end, however long it has been silent. */
-function expectOrchestratorAtWork(s: Scene): void {
-  const orch = sessionMark(s.orch);
-  expect(orch.getAttribute("data-state")).toBe("running");
-  expect(orch.hasAttribute("data-end"), "an orchestrator's open session is drawn with no end").toBe(false);
-  expect(onLane("timeline-abandoned", `orchestrator:${ORCH}`), "nor abandoned after it").toHaveLength(0);
-}
-
-/** A board read made since `before`. */
-function readsSince(before: { stretches: number; extents: number }) {
-  return { stretches: stretchReads().length - before.stretches, extents: extentReads().length - before.extents };
-}
-
-function readsNow() {
-  return { stretches: stretchReads().length, extents: extentReads().length };
-}
 
 describe("on a tab that follows now, an agent the board takes for lost after the page read it", () => {
   test("the clock's tick alone, once the project's time for lost has passed with nothing reported, ends it at its last report, abandoned, and asks the board for nothing", async () => {
@@ -360,48 +206,6 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     expect(all("timeline-fit", timelinePane())[0]!.getAttribute("aria-pressed"), "and lit as fitted").toBe("true");
   });
 });
-
-/** `session` reports at `at`, and the page takes the frame that brings it in. */
-async function reportAndFrame(s: Scene, session: string, at: number, costUsd: number): Promise<void> {
-  await report(s.board, session, at, costUsd);
-  await frame("sessions");
-  await settleTwice();
-}
-
-/** The lane's words a lane may say beyond its marks. */
-const LANE_WORDS = ["timeline-not-started", "timeline-idle", "timeline-done", "timeline-abandoned", "timeline-end-unknown"];
-
-/** What the page says of the reviewer: its mark, and every word on its lane with its span. */
-function saysOfTheReviewer(s: Scene): { mark: { state: string | null; end: number | null }; words: string[] } {
-  const verify = sessionMark(s.verify);
-  const words = LANE_WORDS.flatMap((testid) =>
-    onLane(testid, "role:VERIFY").map((w) => `${testid} ${w.getAttribute("data-start")}..${w.getAttribute("data-end")}`),
-  ).sort();
-  return { mark: { state: verify.getAttribute("data-state"), end: numberAttr(verify, "data-end") }, words };
-}
-
-/** The summary's figures and states, each part by its own name. */
-function summaryParts(): string[] {
-  const summary = all("timeline-summary", timelinePane());
-  expect(summary, "the Timeline shows one summary").toHaveLength(1);
-  return [...summary[0]!.querySelectorAll<HTMLElement>('[data-testid^="timeline-summary-"]')].map((p) => {
-    const figure = p.getAttribute("data-ms") ?? p.getAttribute("data-count");
-    return `${p.getAttribute("data-testid")}=${figure ?? (p.textContent ?? "").trim()}`;
-  });
-}
-
-/** The fit, as the page holds it: the view and whether *fit* is lit. */
-function fitted(): { view: { since: number; until: number }; lit: string | null } {
-  return { view: view(), lit: all("timeline-fit", timelinePane())[0]!.getAttribute("aria-pressed") };
-}
-
-/** Open a fresh tab at `at` on the same board, the open one gone. */
-async function reopen(s: Scene, at: number): Promise<void> {
-  restoreTimers?.();
-  restoreTimers = null;
-  held = [];
-  await open(s, at);
-}
 
 // The reviewer reports at m21, the tab open since m20 on CR-A, its
 // orchestrator's session open on it: CR-A runs on to the newest read. The
