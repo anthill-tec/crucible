@@ -391,9 +391,14 @@ class FaultProxy:
                 "Connection: close"]
         if retry_after:
             head.append(f"Retry-After: {retry_after}")
-        handler.wfile.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
-        handler.wfile.write(payload)
-        handler.wfile.flush()
+        try:
+            handler.wfile.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
+            handler.wfile.write(payload)
+            handler.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            # The client hung up before its answer came back: nothing to
+            # answer, and what was recorded stays. Any other error still prints.
+            return
 
     def _handle(self, handler):
         request = self._read_request(handler)
