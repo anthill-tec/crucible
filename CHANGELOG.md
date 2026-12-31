@@ -27,6 +27,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
   card also shows what the session said last and the agent's whole running time. Lengths of time read `40s`, `12m` or
   `9h 59m`. When the card is narrow, the model goes first, then the time, and a line breaks only between its parts.
 
+### Fixed
+
+- **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
+  (CR-CRU-338). A tab left open on a scope with a session still at work now runs on to now as a freshly opened tab does,
+  past an agent the page ends as lost, with no extra reads. Far out, a CR is drawn as a whole by all its records (runs,
+  cycles and state changes too, not its sessions alone), so a CR built before sessions were kept is one shape per role
+  that ran for it, of unknown cost; a shape's card sums its states. A lane stands while something of it is on show or it
+  has a session in the scope picked, and a lane with no session says `cost unknown`. The CR, wave and release lists
+  open over the chart, below the bar, and no longer move or cover the summary. A state's mark moves aside from a word
+  of the chart, within its lane.
+
 ## [1.0.1] - 2026-12-19
 
 ### Upgrading
