@@ -1556,6 +1556,13 @@ Whose clock each kind reads:
 A session's `spend` gives its spend reports in the stretch, led by its last
 report before the stretch, each costed by the one rule.
 
+A message gives its sender and its receivers, each with its address and
+project. A message that answers another gives that one's id as `inReplyTo`. A
+message that has been answered gives `answeredAt`: when the first message of
+its own store that answers it was sent, whoever sent it, wherever that answer
+lies in time. It has no `answeredAt` when no answer is on record. The page draws from
+these the arrows between lanes, and the lanes of other projects.
+
 A stretch longer than 31 days is refused 400; one of 31 days exactly is
 answered. An end that is missing, an end that is not a whole number of
 milliseconds, and `until` before `since` are each refused 400.
@@ -3010,8 +3017,8 @@ The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
 ```text
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v36)
-[crucible] migrated store schema v0 -> v36 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v37)
+[crucible] migrated store schema v0 -> v37 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and

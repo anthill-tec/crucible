@@ -10,6 +10,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Added
+
+- **The Timeline tab shows who handed work to whom** (CR-CRU-338). An arrow goes from whoever started an agent, reported
+  back or sent a message to whoever received it: a start orange and solid, a report blue and dashed, a message purple and
+  dotted. Arrows of one kind between the same two lanes that stand less than 14 px apart are one arrow with its number;
+  both ways, it has a head and a number at each end. A click on it zooms until they part. Messages with other projects
+  stand on lanes of their own, under the orchestrators; more than two fold into one lane, which opens with a click. A
+  project of this board links to its Timeline. Two switches, `agent links` (off at first) and `other projects` (on at
+  first), follow `events`. The timeline's answer gives each message what it answers and when it was answered. The store
+  moves to schema version 37 on its first start, by itself; the step adds an index and changes no row.
+
 ### Changed
 
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took

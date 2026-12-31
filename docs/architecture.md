@@ -81,12 +81,12 @@ flowchart LR
 | `src/prices.ts`, `src/session-cost.ts` | the price table, and the one rule for what a cost is | the board's `crucible.toml` | 1.1.0 | [RUNBOOK: what work costs](RUNBOOK.md#what-work-costs-prices-budgets-and-plan-quota) |
 | `src/wave-budgets.ts` | a wave's budget and the spend against it | `session-cost` | 1.1.0 | agent activity |
 | `src/activity.ts` | the indices of a CR, a wave or a release, and spend by role, harness, provider or model | `session-cost` | 1.1.0 | agent activity §6; [RUNBOOK: reading the indices](RUNBOOK.md#reading-the-indices) |
-| `src/timeline.ts`, `src/timeline-sqlite.ts` | one read of a stretch of time, behind a data layer that no SQL crosses | `agent-sessions`, `interactions`, `session-cost`, `wave-budgets` | 1.1.0 | [the Timeline](research/DN-crucible-timeline.md) |
+| `src/timeline.ts`, `src/timeline-sqlite.ts` | one read of a stretch of time, behind a data layer that no SQL crosses; each message carries what it answers (`inReplyTo`) and when it was first answered (`answeredAt`), from which the page draws who handed work to whom | `agent-sessions`, `interactions`, `session-cost`, `wave-budgets` | 1.1.0 | [the Timeline](research/DN-crucible-timeline.md) |
 | `src/analytics.ts` | velocity, burndown, forecast | the queue and the plans | shipped, corrected in 1.1.0 | [analytics](research/DN-crucible-analytics.md) |
 | the usage reader | the sessions no dispatcher starts, an orchestrator's above all; bound to one session's id | the session commands, a harness's own usage | **proposed** | the dispatcher's contract §2 |
 | the event record | one entry and one record behind every view | | planned, 1.2.0: CR-CRU-351 to 356 | [the event layer](research/DN-crucible-event-layer.md) |
 
-`src/store.ts` holds the connection and every transaction. The modules above hold their own tables, shapes and SQL, and are called by it.
+`src/store.ts` holds the connection, every transaction and the schema's steps. The modules above hold their own tables, shapes and SQL, and are called by it. Step 37 adds only an index, by which the timeline finds the answers to a message.
 
 ### The rules that hold them together
 
