@@ -220,6 +220,39 @@ Step("I zoom the timeline's view in to five minutes", async ({ page }) => {
   await page.mouse.move(2, 2);
 });
 
+/** Whether every lane drawn draws a session of its own, as a lane does close in. */
+function everyLaneDrawsItsSessions(): boolean {
+  const lanes = Array.from(document.querySelectorAll('[data-testid="timeline-lane"]'));
+  return lanes.length > 0 && lanes.every((l) => l.querySelector('[data-testid="timeline-session"]') !== null);
+}
+
+// Far out, a lane of CR shapes holds no mark the keyboard walks to yet: the
+// walk is taken at the first zoom where every lane draws its sessions.
+Step("I zoom the timeline's view in until every lane draws its sessions", async ({ page }) => {
+  const zoomIn = page.getByTestId("timeline-zoom-in");
+  let drawn = await page.evaluate(everyLaneDrawsItsSessions);
+  for (let i = 0; i < 40 && !drawn && (await zoomIn.getAttribute("aria-disabled")) !== "true"; i++) {
+    const was = await viewOf(page);
+    await zoomIn.click();
+    await untilTrue(
+      async () => {
+        const v = await viewOf(page);
+        return v.until - v.since < was.until - was.since;
+      },
+      "each + shows less time",
+    );
+    try {
+      await expect.poll(() => page.evaluate(everyLaneDrawsItsSessions), { timeout: 2_000 }).toBe(true);
+      drawn = true;
+    } catch {
+      // not at this zoom: one more +
+      drawn = false;
+    }
+  }
+  expect(drawn, "a zoom where every lane draws its sessions").toBe(true);
+  await page.mouse.move(2, 2);
+});
+
 // ── the five parts in sight ───────────────────────────────────────────────
 
 Step("the scope bar, the switches, the axis, the orange line's row and the slider are whole within the window", async ({ page, world }) => {

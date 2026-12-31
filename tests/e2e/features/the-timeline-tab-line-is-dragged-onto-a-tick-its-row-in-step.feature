@@ -77,9 +77,7 @@ Feature: the Timeline tab's orange line is dragged onto a tick, its row in step
     When I turn the wheel down over the chart, among the lanes
     Then the view shows later time at the zoom it had, and the lanes have not scrolled
     When I scroll the lanes back to their top with their scroll bar
-    And I walk the marks by keyboard down to the lowest lane
-    Then the mark that has the focus, on a lane that stood out of sight, is whole in the lanes' room, above the axis
-    When I zoom the timeline's view in to five minutes
+    And I zoom the timeline's view in to five minutes
     Then the scope bar, the switches, the axis, the orange line's row and the slider are whole within the window
     And with the orange line over the middle of the chart, its handle stands between the lanes and the axis's words, touching no clock time and no lane's word
     When I fit the timeline's view to the release "<release>"
@@ -94,3 +92,36 @@ Feature: the Timeline tab's orange line is dragged onto a tick, its row in step
       | 4   | DejaVu Sans Mono    | the CRs whose work the timeline draws | CR-TLS-2 | 0.7.0   |
       | 5   | this machine's font | the busiest release's records         | CR-TLB-1 | 0.8.0   |
       | 6   | DejaVu Sans Mono    | the busiest release's records         | CR-TLB-1 | 0.8.0   |
+
+  Scenario Outline: with <font>, on the CRs whose work the timeline draws, a mark the keyboard walks to on a lane out of sight comes whole into the lanes' room, above the axis
+    Given a project named "Timeline Line Keys <run> Project" is registered
+    And the page draws its mono font with "<font>"
+    And its release holds the CRs whose work the timeline draws
+    And the viewport is 1280x720
+    When I open the Timeline's address for that project
+    And I fit the timeline's view to the cr "CR-TLS-2"
+    And I walk the marks by keyboard down to the lowest lane
+    Then the mark that has the focus, on a lane that stood out of sight, is whole in the lanes' room, above the axis
+
+    Examples:
+      | run | font                |
+      | 7   | this machine's font |
+      | 8   | DejaVu Sans Mono    |
+
+  # Closer in, where every lane draws its sessions: far out, a lane of CR
+  # shapes holds no mark the keyboard walks to yet.
+  Scenario Outline: with <font>, on the busiest release's records closer in, a mark the keyboard walks to on a lane out of sight comes whole into the lanes' room, above the axis
+    Given a project named "Timeline Line Keys <run> Project" is registered
+    And the page draws its mono font with "<font>"
+    And its release holds the busiest release's records
+    And the viewport is 1280x720
+    When I open the Timeline's address for that project
+    And I fit the timeline's view to the cr "CR-TLB-1"
+    And I zoom the timeline's view in until every lane draws its sessions
+    And I walk the marks by keyboard down to the lowest lane
+    Then the mark that has the focus, on a lane that stood out of sight, is whole in the lanes' room, above the axis
+
+    Examples:
+      | run | font                |
+      | 9   | this machine's font |
+      | 10  | DejaVu Sans Mono    |
