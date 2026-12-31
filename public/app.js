@@ -9655,6 +9655,8 @@
     // be set on lines before they are drawn; and a word that doesn't fit its
     // box whole is left out, the cursor on the box still saying it.
     let tlViewPx = 1100;
+    // How far the lanes' room is scrolled down, kept as the chart is drawn again.
+    let tlRoomTop = 0;
     const TL_CHAR_PX = 7.2;
     // No line is drawn through words: each cycle's and merge's line, where
     // words stand across it, is drawn in parts that leave them clear: a
@@ -10593,16 +10595,25 @@
         TimelineLine(view),
       );
       for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
-      tlDrawMarks(viewEl, draws, hadFocus);
       // The lanes and their labels scroll in a room of their own; the axis
-      // stands below it, in sight however tall the lanes.
-      return div(
-        { class: "app-tl-chart" },
+      // stands below it, in sight however tall the lanes. Drawn again, the
+      // room keeps where it was scrolled to, before a mark the keyboard was
+      // on takes the focus again and brings itself into sight.
+      const roomEl = div(
+        { class: "app-tl-room", onscroll: (e) => (tlRoomTop = e.currentTarget.scrollTop) },
         div(
-          { class: "app-tl-room" },
+          { class: "app-tl-room-body" },
           div({ class: "app-tl-labels" }, div({ class: "app-tl-top-gap", style: `height:${topPx}px` }), labels),
           viewEl,
         ),
+      );
+      queueMicrotask(() => {
+        if (roomEl.isConnected && roomEl.scrollTop !== tlRoomTop) roomEl.scrollTop = tlRoomTop;
+      });
+      tlDrawMarks(viewEl, draws, hadFocus);
+      return div(
+        { class: "app-tl-chart" },
+        roomEl,
         div(
           { class: "app-tl-axis-row" },
           div({ class: "app-tl-axis-gap" }),
