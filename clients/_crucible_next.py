@@ -1108,10 +1108,11 @@ UNSHOWN_LINE = ("no command shows whether this was stored: look for it on the "
                 "project's page of the board before sending it again")
 
 
-def after_a_failure(axi, word, classes, argv=None):
+def after_a_failure(axi, word, classes, board_helped=False, argv=None):
     """`axi`, a refused answer whose call is `word` to send again
     (`resend`), its `help` saying what helps, from `classes`: what the
-    transport saw of each of the call's requests. An answer that is not
+    transport saw of each of the call's requests, and `board_helped`, whether
+    a refusal of the board's carried its own help. An answer that is not
     refused, or whose board was never reached, is as it was."""
     answered = {"stored", "refused", "busy"}
     if axi.get("ok") is not False or not classes or (
@@ -1132,7 +1133,7 @@ def after_a_failure(axi, word, classes, argv=None):
         lines = [first, *lines] if first else lines
     elif failed and failed[-1] == "busy":
         lines = [BUSY_LINE]
-    if not any(_names_command(line, verbs) for line in lines) \
+    if not any(_names_command(line, verbs) for line in lines) and not board_helped \
             and word != "check" and failed[-1:] != ["busy"]:
         lines += [line for line in [refusal_read(axi, verbs, called)] if line]
     if "help" in axi:

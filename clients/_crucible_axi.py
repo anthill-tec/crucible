@@ -621,6 +621,8 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         if isinstance(body, dict):
             carried = {k: v for k, v in body.items() if k not in ("ok", "error")}
             failure.update(carried)
+            global board_helped  # a refusal the board said what helps for
+            board_helped = board_helped or (_recording and bool(carried.get("help")))
             if method != "GET":
                 note_unknown_project_refusal(body)
         return failure
@@ -688,6 +690,7 @@ _sent = []
 _recording = True
 last_answer_date = None  # `Date` of the board's last answer
 preflight_agents = None  # the agents a run's pre-flight read: its binding, its role
+board_helped = False  # a refusal of the board's carried its own help
 
 
 def _class_of_status(status):
@@ -724,9 +727,10 @@ def unrecorded_requests():
 
 def forget_requests():
     """Clear the notes: once per verb dispatch, and at each exit."""
-    global _unfiled_reports, preflight_agents
+    global _unfiled_reports, preflight_agents, board_helped
     del _sent[:]
     _unfiled_reports = preflight_agents = None
+    board_helped = False
 
 
 #: `(agent, folder)` of the reports a run's filing failed to file, or None.
@@ -1080,7 +1084,7 @@ def axi_object(verb, ok, result_fields, context, warnings):
     if axi.get("ok") is not False:
         return axi
     word = "no" if axi.get("events") else resend_word()
-    axi = _NEXT.after_a_failure(axi, word, [cls for _m, _p, cls in _sent])
+    axi = _NEXT.after_a_failure(axi, word, [cls for _m, _p, cls in _sent], board_helped)
     refile = _refile_line(verb) if word == "yes" else None
     if refile:
         # `yes` there means the reports, not the tests.
