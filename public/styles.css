@@ -3369,8 +3369,19 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
 }
+/* Room from top to bottom: the pane is as tall as its scroller, so the scope
+   bar, the switches, the axis, the orange line's row and the slider stay in
+   sight while the lanes scroll between them. On a window too low for the
+   lanes' least room the parts stand past the pane's foot, and the scroller
+   scrolls the pane as a whole. */
+.app-pane-content:has(> .app-tl) { display: flex; flex-direction: column; }
+.app-tl > .app-tl-bar,
+.app-tl > .app-tl-orange-row,
+.app-tl > .app-tl-strip { flex: none; }
 .app-tl-bar {
   display: flex;
   flex-wrap: wrap;
@@ -3426,11 +3437,31 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-key-run-cancelled { background: var(--ink-dim); }
 .app-tl-key-state { width: 8px; height: 8px; background: var(--heat); transform: rotate(45deg); margin: 0 2px; }
 
-.app-tl-chart {
+.app-tl-chart { display: contents; }
+/* The lanes' room: the labels and the view, scrolling up and down together,
+   never lower than 160 px. Its scroll bar's gutter is kept, and the foot and
+   the axis keep one as wide, so all three stand as wide as the view. */
+.app-tl-room {
   display: flex;
+  flex: 0 1 auto;
+  order: 0;
   min-width: 0;
-  padding: 4px 0 6px;
+  min-height: 160px;
+  padding-top: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
+.app-tl-axis-row {
+  display: flex;
+  flex: none;
+  order: 2;
+  padding-bottom: 6px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.app-tl-axis-gap { flex: 0 0 216px; }
+.app-tl-axis-row > .app-tl-axis { flex: 1 1 auto; min-width: 0; }
 .app-tl-labels {
   flex: 0 0 216px;
   width: 216px;
@@ -3453,7 +3484,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
+  /* Clipped, not a scroller of its own, so its pinned label holds to the
+     lanes' room as it scrolls. */
+  overflow: clip;
   overscroll-behavior-x: contain;
 }
 .app-tl-lane { position: relative; box-sizing: border-box; }
@@ -3739,10 +3772,28 @@ button.app-run-coverage:hover { color: var(--ink); }
 
 /* The orange line: over the lanes, taking no pointer; its label at the
    chart's upper part beside it; its handle over the axis at its foot. */
-.app-tl-chart-wrap { position: relative; }
-/* The handle stays in sight: at the axis, or at the pane's foot while the
-   axis is scrolled below it. */
-.app-tl-orange-foot { position: sticky; bottom: 0; height: 0; z-index: 8; }
+.app-tl-chart-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+/* The room's least height, the handle's foot and the axis. */
+.app-tl-chart-wrap:has(.app-tl-room) { min-height: 234px; }
+/* The handle's foot: between the lanes and the axis's words. */
+.app-tl-orange-foot {
+  display: flex;
+  flex: none;
+  order: 1;
+  height: 20px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.app-tl-orange-track { position: relative; flex: 1 1 auto; min-width: 0; }
+/* The label's holder: at the top of the lanes in sight. */
+.app-tl-orange-pin { position: sticky; top: 0; height: 0; z-index: 7; }
 .app-tl-orange {
   position: absolute;
   top: 0;
@@ -3774,6 +3825,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-orange-body { overflow: hidden; max-height: 32px; }
 .app-tl-orange-handle {
   position: absolute;
+  top: 3px;
   z-index: 8;
   width: 22px;
   height: 14px;

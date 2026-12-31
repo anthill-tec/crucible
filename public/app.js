@@ -9927,7 +9927,6 @@
     const TL_FLAG_GLYPH_PX = 14;
 
     // ── The orange line ──────────────────────────────────────────────────
-    const TL_LABELS_PX = 216;
     const TL_LINE_LABEL_MOST_PX = 420;
     const TL_LINE_LABEL_CHAR_PX = 6.7;
     const TL_LINE_LABEL_LINES = 2;
@@ -9999,9 +9998,8 @@
       tlLinePaint();
     };
 
-    const tlLineStyle = (p) => (p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:${TL_AXIS_PX}px`);
-    const tlHandleStyle = (p) =>
-      p < 0 || p > 1 ? "visibility:hidden" : `left:calc(${TL_LABELS_PX}px + (100% - ${TL_LABELS_PX}px) * ${p});bottom:${TL_AXIS_PX + 6 - 7}px`;
+    const tlLineStyle = (p) => (p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:0`);
+    const tlHandleStyle = (p) => (p < 0 || p > 1 ? "visibility:hidden" : `left:${p * 100}%`);
     // The line and its handle painted in the same task that moves them, the
     // label and the row with the page's next update.
     // Their one writer, so no binding's memory of a place it drew is stale.
@@ -10061,6 +10059,10 @@
       }
       return shown;
     };
+    // The label's parts, each kept on one line, with the dot at its end but
+    // the last's: where the label wraps, no line begins with a dot.
+    const tlLineParted = (parts) =>
+      parts.flatMap((p, i) => [i > 0 ? " " : "", span({ class: "app-tl-orange-item" }, ...p, i < parts.length - 1 ? " ·" : "")]);
     const tlSpendWords = (spent) => (spent === null ? "cost unknown" : `${spent.approx ? "~" : ""}${fmtUsd(spent.usd)}`);
 
     // The line's label: the time and the spend by then of the scope on show;
@@ -10078,9 +10080,8 @@
       const ofScope = tlOfScope(held, scope, extent);
       const sum = L.timelineSpendSumAt(ofScope, at, now, whole);
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-      const head = [span({ "data-testid": "timeline-line-time", class: "app-tl-orange-time" }, tlLineTimeWords(at, view.until - view.since))];
-      // A part of the time's line with the dot before it, so a line never ends on a dot.
-      const headPart = (...el) => head.push(" ", span({ class: "app-tl-orange-item" }, "· ", ...el));
+      const headParts = [[span({ "data-testid": "timeline-line-time", class: "app-tl-orange-time" }, tlLineTimeWords(at, view.until - view.since))]];
+      const headPart = (...el) => headParts.push(el);
       const items = [];
       if (scope.kind === "cr") {
         const words = extent === null ? null : { first: extent.first, last: Math.max(extent.last, at) };
@@ -10120,6 +10121,8 @@
       if (sum.unpriced > 0) {
         headPart(span({ "data-testid": "timeline-line-unpriced", "data-count": sum.unpriced }, `${plural(sum.unpriced, "cost", "costs")} unknown`));
       }
+      // Each part with the dot after it but the last, so no line begins with a dot.
+      const head = tlLineParted(headParts);
       // No wider than 420 px or half the chart, on the side with room.
       const widthPx = tlViewPx;
       const most = Math.max(120, Math.min(TL_LINE_LABEL_MOST_PX, widthPx / 2 - 12));
@@ -10130,10 +10133,9 @@
       const rest = items.length - shown;
       const right = place * widthPx + 10 + most <= widthPx;
       const side = right ? `left:calc(${place * 100}% + 10px)` : `right:calc(${(1 - place) * 100}% + 10px)`;
-      const body = [];
-      // Each item with the dot before it, so a line never ends on a dot.
-      items.slice(0, shown).forEach((item, i) => body.push(i > 0 ? " " : "", span({ class: "app-tl-orange-item" }, i > 0 ? "· " : "", item.el())));
-      if (rest > 0) body.push(" ", span({ class: "app-tl-orange-item" }, "· ", span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`)));
+      const bodyParts = items.slice(0, shown).map((item) => [item.el()]);
+      if (rest > 0) bodyParts.push([span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`)]);
+      const body = tlLineParted(bodyParts);
       return div(
         { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px` },
         div({ class: "app-tl-orange-head" }, head),
@@ -10570,7 +10572,7 @@
           span({ class: "app-tl-tick-clock" }, t.clock ?? t.day),
         );
       };
-      const overlaysEl = div({ class: "app-tl-overlays", style: `bottom:${TL_AXIS_PX}px` }, overlays);
+      const overlaysEl = div({ class: "app-tl-overlays" }, overlays);
       const viewEl = div(
         {
           "data-testid": "timeline-view",
@@ -10584,18 +10586,28 @@
           onkeydown: tlOnKeydown,
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
+        // The line's label stays at the top of the lanes in sight as they scroll.
+        div({ class: "app-tl-orange-pin" }, () => TimelineLineLabel(view)),
         div({ class: "app-tl-lanes", style: `margin-top:${topPx}px` }, rows, linksEl),
-        div({ class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` }, ticks.map(Tick)),
         overlaysEl,
         TimelineLine(view),
-        () => TimelineLineLabel(view),
       );
       for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
       tlDrawMarks(viewEl, draws, hadFocus);
+      // The lanes and their labels scroll in a room of their own; the axis
+      // stands below it, in sight however tall the lanes.
       return div(
         { class: "app-tl-chart" },
-        div({ class: "app-tl-labels" }, div({ class: "app-tl-top-gap", style: `height:${topPx}px` }), labels),
-        viewEl,
+        div(
+          { class: "app-tl-room" },
+          div({ class: "app-tl-labels" }, div({ class: "app-tl-top-gap", style: `height:${topPx}px` }), labels),
+          viewEl,
+        ),
+        div(
+          { class: "app-tl-axis-row" },
+          div({ class: "app-tl-axis-gap" }),
+          div({ class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` }, ticks.map(Tick)),
+        ),
       );
     };
 
@@ -11037,8 +11049,12 @@
         div(
           { class: "app-tl-chart-wrap", onkeydown: tlLineEscape },
           () => TimelineBody(),
-          // The handle's foot: at the axis, or at the pane's foot while the axis is below it.
-          div({ class: "app-tl-orange-foot" }, TimelineLineHandle()),
+          // The handle's foot: between the lanes and the axis's words, as wide as the view.
+          div(
+            { class: "app-tl-orange-foot", style: () => (tlView.val === null ? "display:none" : "") },
+            div({ class: "app-tl-axis-gap" }),
+            div({ class: "app-tl-orange-track" }, TimelineLineHandle()),
+          ),
         ),
         TimelineLineRow(),
         () => TimelineStrip(),
