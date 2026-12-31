@@ -52,6 +52,7 @@ assembled.
 It imports only the standard library.
 """
 
+import email.utils
 import os
 import time
 import typing
@@ -178,12 +179,13 @@ def read_caller(args, project_key_fn):
     found = _get(base, f"/api/v2/projects/{urllib.parse.quote(str(key), safe='')}"
                        f"/sessions?newestOf={urllib.parse.quote(agent, safe='')}",
                  SESSION_READ_BOUND_S)
+    board_now = _board_time(_core.last_answer_date) if found is not None else None
     reading.session = _newest_session(found, agent)
     session = reading.session
-    if isinstance(session, dict):
+    if isinstance(session, dict) and board_now is not None:
         last_seen = session.get("lastSeen")
         if isinstance(last_seen, (int, float)) and not isinstance(last_seen, bool):
-            reading.silent_s = max(0, int(time.time() - last_seen / 1000))
+            reading.silent_s = max(0, int(board_now - last_seen / 1000))
     left = min(READS_BOUND_S - SESSION_READ_BOUND_S,
                READS_BOUND_S - (time.monotonic() - started))
     if left <= 0:
@@ -196,6 +198,16 @@ def read_caller(args, project_key_fn):
         reading.role = _registered_role(
             _get(base, f"/api/v2/agents?project={urllib.parse.quote(str(key), safe='')}",
                  left), agent)
+
+
+def _board_time(date):
+    """The board's time, in seconds, from the `Date` of its answer; None when
+    it gave none that parses. Silence is counted on the board's clock, never
+    the client's: two machines' clocks need not agree."""
+    try:
+        return email.utils.parsedate_to_datetime(date).timestamp() if date else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _get(base, path, bound):
@@ -278,20 +290,22 @@ def due_line(verb):
     if reading is None or dispatcher_reports() or reading.session == UNKNOWN:
         return None
     session = _open_session(reading)
+    option = _core._NEXT.shell_option
+    agent = option("--agent", reading.agent)
     if verb == ENDING_VERB:
         if session is None:
             return None
-        return (f"session-end --session {session['id']} --agent {reading.agent} "
+        return (f"session-end {option('--session', session['id'])} {agent} "
                 f"--end-state done — the "
                 f"session's end, when a dispatcher does not report it")
     if verb not in OFFERING_VERBS and verb != HOME_VERB:
         return None
     if session is not None:
-        return (f"session-state --session {session['id']} --agent {reading.agent} "
+        return (f"session-state {option('--session', session['id'])} {agent} "
                 f"--state working — the "
                 f"session at work, when a dispatcher does not report it")
-    role = reading.role or "<role>"
-    return (f"session-start --agent {reading.agent} --role {role} — the session's "
+    role = option("--role", reading.role) if reading.role else "--role <role>"
+    return (f"session-start {agent} {role} — the session's "
             f"start, when a dispatcher does not report it")
 
 
@@ -306,7 +320,8 @@ def silence_warning(verb):
     silent, lost_after = reading.silent_s or 0, reading.lost_after_ms // 1000
     if silent * 1000 < reading.lost_after_ms / 2:
         return None
-    command = f"session-state --session {session['id']} --state working"
+    command = (f"session-state {_core._NEXT.shell_option('--session', session['id'])} "
+               f"--state working")
     if silent >= lost_after or session.get("status") == "abandoned":
         detail = (f"silent for {silent} s, so the board took the session for lost; "
                   f"{command} brings it back")

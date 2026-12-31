@@ -457,6 +457,22 @@ _FROM_THE_CALL = ("--role",)
 _PLAIN_WORD = re.compile(r"[\w.:/@+,=%-]+")
 
 
+def shell_word(value):
+    """`value` as one word a POSIX shell gives back as it is: bare when it
+    is one plain word, else quoted. The one way every value a line is given
+    is quoted, wherever the line is made."""
+    value = str(value)
+    return value if _PLAIN_WORD.fullmatch(value) else shlex.quote(value)
+
+
+def shell_option(flag, value):
+    """`flag` with `value`, for a shell: `--flag value`, or `--flag=value`
+    when the value begins with a dash, which a parser would read as an
+    option of its own."""
+    word = shell_word(value)
+    return f"{flag}={word}" if str(value).startswith("-") else f"{flag} {word}"
+
+
 def _fill(word, kind, held, given):
     """`word` with its placeholder replaced by the held value of `kind`, or
     by `given` (what the call itself was given for that slot, `_FROM_THE_CALL`
@@ -468,11 +484,20 @@ def _fill(word, kind, held, given):
     if not value:
         return word
     value = str(value)
-    if _PLACEHOLDER.fullmatch(word) and not _PLAIN_WORD.fullmatch(value):
+    if _PLACEHOLDER.fullmatch(word):
         # A value that is not one plain word is quoted, so the line runs as
         # it stands.
-        value = shlex.quote(value)
+        value = shell_word(value)
     return _PLACEHOLDER.sub(lambda _m: value, word, count=1)
+
+
+def _filled_option(flag, word, kind, held, given):
+    """The words of `flag` with its value `word` filled in: one word,
+    `flag=value`, when the value begins with a dash (`shell_option`)."""
+    value = _fill(word, kind, held, given)
+    if value.startswith("-") and value != word:
+        return [f"{flag}={value}"]
+    return [flag, value]
 
 
 def fix_command(text, verbs, held, call_options, own=True):
@@ -481,7 +506,7 @@ def fix_command(text, verbs, held, call_options, own=True):
     module's own (`own`), the flags its verb does not take left out; the
     prose after the command as it was. A line the verb or the board wrote
     keeps every word it was given, its placeholders filled."""
-    words = text.split(" ")
+    words = _shell_words(text)
     verb = words[0]
     subparser = verbs.get(verb)
     if subparser is None:
@@ -516,11 +541,11 @@ def fix_command(text, verbs, held, call_options, own=True):
                 continue
             if eq:
                 kept.append(f"{flag}={_fill(value, kind, held, given)}")
+            elif has_value:
+                kept += _filled_option(flag, words[i + 1], kind, held, given)
+                i += 1
             else:
                 kept.append(word)
-                if has_value:
-                    kept.append(_fill(words[i + 1], kind, held, given))
-                    i += 1
         elif p < len(positionals) and word:
             kept.append(_fill(word, slot_kind(verb, positionals[p].dest), held, None))
             p += 1
@@ -537,10 +562,27 @@ def fix_command(text, verbs, held, call_options, own=True):
                 and not given.intersection(action.option_strings)):
             flag = action.option_strings[0]
             placeholder = f"<{action.dest.replace('_', '-')}>"
-            kept += [flag, _fill(placeholder, slot_kind(verb, flag), held,
-                                 call_options.get(flag) if flag in _FROM_THE_CALL
-                                 else None)]
+            kept += _filled_option(flag, placeholder, slot_kind(verb, flag), held,
+                                   call_options.get(flag) if flag in _FROM_THE_CALL
+                                   else None)
     return " ".join(kept + rest)
+
+
+def _shell_words(text):
+    """`text` split at each space, as written, a quoted part of a word kept
+    whole with its spaces: a value `shell_word` quoted stays one word."""
+    words, word, quote = [], "", None
+    for ch in text:
+        if ch == " " and quote is None:
+            words.append(word)
+            word = ""
+            continue
+        word += ch
+        if ch == quote:
+            quote = None
+        elif quote is None and ch in "'\"":
+            quote = ch
+    return [*words, word]
 
 
 def _unknown_agent(verb, flag, words, i, eq, held):

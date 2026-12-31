@@ -587,6 +587,8 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         # connection from leaking all the same.
         # pi-lens-ignore: S310 — the URL is the Crucible board the client is configured to post to, never caller-chosen input
         response = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+        global last_answer_date  # the board's own time, for the silence it counts
+        last_answer_date = getattr(getattr(response, "headers", None), "get", {}.get)("Date")
         try:
             body = response.read()
         finally:
@@ -684,6 +686,7 @@ HARMLESS_WRITES = ("/api/v2/agents/heartbeat",)
 
 _sent = []
 _recording = True
+last_answer_date = None  # `Date` of the board's last answer
 
 
 def _class_of_status(status):
