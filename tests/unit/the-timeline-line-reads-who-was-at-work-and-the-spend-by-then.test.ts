@@ -278,7 +278,7 @@ describe("what the other lanes were doing, in the words of their lane", () => {
     expect(word("role:FIX", at(160))).toBe("done");
   });
 
-  test("half an hour into the scope RED's first session is at work, so RED says nothing of itself", () => {
-    expect(word("role:RED", at(5) + HOUR / 2)).toBeNull();
+  test("a quarter of an hour into the scope RED's first session is at work, so RED says nothing of itself", () => {
+    expect(word("role:RED", at(5) + HOUR / 4)).toBeNull();
   });
 });
