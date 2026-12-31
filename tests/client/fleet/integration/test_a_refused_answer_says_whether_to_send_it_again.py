@@ -841,7 +841,11 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
     def test_a_write_whose_answer_was_lost_names_first_the_read_that_shows_whether_it_was_stored(self):
         # Every read forwarded, every write taken by the board and its answer
         # dropped: the call may have been stored, and the first line is the
-        # read that shows it, its ids filled in, which runs as printed.
+        # read that shows it, its ids filled in, which runs as printed. Each
+        # read was tried: it shows the write stored. `orchestrator-event`
+        # (`activity` shows no note), `release-propose` (no read shows a
+        # proposal with no CR) and `gate-report` (no read shows a gate) have
+        # none that does, and are left out.
         def lost_writes(_index, method, path):
             return FORWARD if method == "GET" or "/agents/heartbeat" in path else FORWARD_DROP
 
@@ -850,9 +854,6 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
         cases = (
             ("session-start", (), lambda c: ["session-start", "--agent", AGENT, "--role", "RED"],
              ("--agent",)),
-            ("orchestrator-event", (), lambda c: ["orchestrator-event", "--agent", ORCHESTRATOR,
-                                                  "--type", "note", "--text", "lost"],
-             ("activity",)),
             ("plan-file", planned, lambda c: ["plan-file", "--cr", CR, "--cycle", "a",
                                               "--cycle-kind", "red-green", "--release", RELEASE,
                                               "--wave", "1", "--title", "lost",
@@ -861,14 +862,15 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                                                            "--agent", ORCHESTRATOR], ("plans",)),
             ("cycle-done", CYCLE_ACTIVE_STEPS, lambda c: ["cycle-done", c["cycle"], "--agent",
                                                           ORCHESTRATOR], ("plans",)),
-            ("release-propose", PLAN_OPEN_STEPS[:1],
-             lambda c: ["release-propose", "--label", "7.7.8", "--target", "2027-03-01",
-                        "--agent", ORCHESTRATOR], ("landings", "history", "release-notes")),
+            ("cr-close", CYCLE_ACTIVE_STEPS + (_cycle_done,),
+             lambda c: ["cr-close", "--commit", COMMIT, "--cr", CR, "--accept-failing-gate",
+                        "lost", "--agent", ORCHESTRATOR], ("landings",)),
+            ("milestone", PLAN_OPEN_STEPS[:2],
+             lambda c: ["milestone", "--type", "release", "--label", RELEASE, "--commit",
+                        COMMIT, "--agent", ORCHESTRATOR],
+             ("history", "release-notes", "landings")),
             ("project-meta", (), lambda c: ["project-meta", "--set", "OWNER=lost", "--agent",
                                             ORCHESTRATOR], ("project-meta",)),
-            ("gate-report", CYCLE_ACTIVE_STEPS, lambda c: ["gate-report", "--outcome", "passed",
-                                                           "--commit", COMMIT, "--agent",
-                                                           ORCHESTRATOR], ("gate-report",)),
             ("auto-ingest", CYCLE_ACTIVE_STEPS, lambda c: ["auto-ingest", "--agent", AGENT,
                                                            "--reports", c["reports"]],
              ("run", "runs")),

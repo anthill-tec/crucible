@@ -17,8 +17,8 @@ The feature, on every client:
     it runs;
   - the call was sent and its answer lost (`resend: check`): first, the
     read that shows whether it was stored, its ids filled in: the home view
-    with `--agent <id>` for a session verb, `activity` for
-    `orchestrator-event`.
+    with `--agent <id>` for a session verb. (`orchestrator-event`'s
+    `activity` was tried on a real board and shows no note: it is left out.)
 
 Each client's real `main()` runs in process; its transport is
 `tests/client/resend_faults.py`'s `FaultyTransport`, which fails every
@@ -117,7 +117,6 @@ READ_AFTER_A_LOST_WRITE = {
     "session-state": ("--agent", "{agent}"),
     "session-spend": ("--agent", "{agent}"),
     "session-end": ("--agent", "{agent}"),
-    "orchestrator-event": ("activity",),
 }
 
 
