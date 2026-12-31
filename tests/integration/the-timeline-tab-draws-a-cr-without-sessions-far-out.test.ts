@@ -167,6 +167,19 @@ describe("far out, a CR without sessions is drawn by its extent like its neighbo
     }
   });
 
+  test("a shape of runs alone says cost unknown in its words beneath it too, as an unpriced session's shape does, not only in its card", async () => {
+    await openTheRelease();
+    for (const [lane, cr] of [
+      ["role:CODER", "CR-T"],
+      ["role:REVIEWER", "CR-T"],
+      ["role:REVIEWER", "CR-U"],
+    ] as const) {
+      const shape = shapeOf(lane, cr);
+      expect(squash(shape), `${lane}'s work on ${cr}, in its words`).toContain("cost unknown");
+    }
+    expect(squash(shapeOf("role:CODER", "CR-U")), "a shape whose cost is known says no cost unknown").not.toContain("cost unknown");
+  });
+
   test("seen whole, none of CR-T's runs and none of its cycles is drawn by itself", async () => {
     await openTheRelease();
     expect(runsDrawn(crTRuns().map((r) => r.id)), "its runs stand in its shapes").toEqual([]);
