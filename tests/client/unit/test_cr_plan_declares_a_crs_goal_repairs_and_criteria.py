@@ -193,7 +193,8 @@ class _CrPlanDeclarations(ClientDriveCase):
         self.assertEqual(code, 1, context)
         self.assertIs(axi.get("ok"), False, context)
         self.assertIn(error, str(axi.get("error")), context)
-        self.assertEqual(axi.get("help"), help_steps, context)
+        self.assertEqual(axi.get("help"), [f"{step} --agent orc" for step in help_steps],
+                         context)
 
     # ── a warning is shown ────────────────────────────────────────────────
 

@@ -448,7 +448,10 @@ class EveryClientReadsTheIndicesThroughActivityTest(unittest.TestCase):
                 self.assertEqual(axi.get("verb"), ACTIVITY_VERB, self.last)
                 self.assertIs(axi.get("ok"), False, self.last)
                 self.assertIn("the queue holds no CR ACME-404", str(axi.get("error")), self.last)
-                self.assertIn("queue — lists every CR the board holds",
+                # arduino's verbs all take --agent, its common flag, and an
+                # offered line names it.
+                queue = "queue --agent <agentId>" if client == "arduino" else "queue"
+                self.assertIn(f"{queue} — lists every CR the board holds",
                               [str(step) for step in axi.get("help") or []],
                               f"the board's own help reaches the envelope; {self.last}")
                 self.assertEqual(len(board.calls), 1, self.last)

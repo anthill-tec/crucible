@@ -413,16 +413,16 @@ class _AskingTests:
         self.assertEqual(
             help_steps[:3],
             ['cr-plan --cr CR-CRU-092 --release 0.2.0 --wave 4 '
-             '--title "the next verb"',
+             '--title "the next verb" --agent orc',
              'cr-plan --cr CR-CRU-092 --release 0.2.0 --wave 5 '
-             '--title "the next verb"',
+             '--title "the next verb" --agent orc',
              'cr-plan --cr CR-CRU-092 --release 0.3.0 --wave 6 '
-             '--title "the next verb"'],
+             '--title "the next verb" --agent orc'],
             f"{self.CLIENT}: help[] is one PRE-FILLED cr-plan line per "
             f"candidate release/wave, with the caller's OWN --cr and --title "
             f"already substituted (P9); got {help_steps!r}")
         self.assertEqual(
-            help_steps[-1], "release-propose --label <v> --target <date>",
+            help_steps[-1], "release-propose --label <v> --target <date> --agent orc",
             f"{self.CLIENT}: help[] ends with the release-propose line for the "
             f"case where the intended release does not exist yet (P9); "
             f"got {help_steps!r}")
@@ -434,8 +434,8 @@ class _AskingTests:
         self.assertEqual(
             axi.get("help"),
             ['cr-plan --cr CR-CRU-092 --release 0.4.0 --wave <n> '
-             '--title "the next verb"',
-             "release-propose --label <v> --target <date>"],
+             '--title "the next verb" --agent orc',
+             "release-propose --label <v> --target <date> --agent orc"],
             f"{self.CLIENT}: a proposal with zero planned waves is legal (§S1) "
             f"and still offers a template, with the wave left a placeholder; "
             f"got {axi.get('help')!r}")
@@ -454,7 +454,7 @@ class _AskingTests:
             f"{self.CLIENT}: the empty state still carries its aggregate (P4); "
             f"got {axi!r}")
         self.assertEqual(
-            axi.get("help"), ["release-propose --label <v> --target <date>"],
+            axi.get("help"), ["release-propose --label <v> --target <date> --agent orc"],
             f"{self.CLIENT}: with NO proposal recorded the ONLY help[] entry is "
             f"the release-propose line (AC11); got {axi.get('help')!r}")
 

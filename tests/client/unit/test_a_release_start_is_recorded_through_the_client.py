@@ -98,7 +98,7 @@ class AStartSendsTheCommitAndRelaysTheReleaseTest(ReleaseStartCase):
                 self.assertTrue(help_lines[0].startswith(f"history --release {LABEL} "),
                                 f"[{client}] {help_lines!r}")
                 self.assertEqual(help_lines[1:],
-                                 [f"release-gate --release {LABEL} — the release's gate",
+                                 [f"release-gate --release {LABEL} --agent {AGENT} — the release's gate",
                                   f"release-notes --release {LABEL} — its notes"],
                                  f"[{client}] {help_lines!r}")
                 self.assertNotIn("release-proposals", help_lines[0], f"[{client}] {help_lines!r}")
@@ -123,7 +123,8 @@ class ARefusalIsRelayedAndExitsOneTest(ReleaseStartCase):
                                  f"[{client}] {board.requests!r}")
                 self.assertIn(NOT_PROPOSED_ERROR, str(axi.get("error")), f"[{client}] {axi!r}")
                 for line in NOT_PROPOSED_HELP:
-                    self.assertIn(line, self.help_lines(axi), f"[{client}] {axi!r}")
+                    self.assertIn(f"{line} --agent {AGENT}", self.help_lines(axi),
+                                  f"[{client}] {axi!r}")
                 self.assertNotIn("release", axi, f"[{client}] {axi!r}")
 
     def test_a_shipped_label_relays_the_boards_error_and_exits_one(self):

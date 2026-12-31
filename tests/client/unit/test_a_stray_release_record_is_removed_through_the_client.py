@@ -386,7 +386,7 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
 
     def test_the_boards_refusal_is_relayed_with_its_help_then_the_list_command_and_no_retry(self):
         delete_path = f"{RELEASES_PATH}/{KEPT['id']}"
-        list_command = f"{VERB} --label {LABEL} --agent <agentId>"
+        list_command = f"{VERB} --label {LABEL} --agent {AGENT}"
         refusal_error = f"release {LABEL}: {KEPT['id']} is its only shipped record - refused"
         refusal_help = [
             f"{KEPT['id']} is release {LABEL}'s only shipped record; removing it would make a shipped release look unshipped",

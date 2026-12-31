@@ -99,7 +99,8 @@ class _CrPlanByNameAlone(ClientDriveCase):
         self.assertEqual(code, 1, context)
         self.assertIs(axi.get("ok"), False, context)
         self.assertIn(error, str(axi.get("error")), context)
-        self.assertEqual(axi.get("help"), help_steps, context)
+        self.assertEqual(axi.get("help"), [f"{step} --agent {AGENT}" for step in help_steps],
+                         context)
 
     def test_one_or_two_of_release_wave_and_title_ask_or_refuse_as_before(self):
         for extra in (
