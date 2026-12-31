@@ -661,6 +661,26 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                                  outcome.where())
         self.assert_words(outcomes)
 
+    def test_an_eda_compile_record_the_board_was_too_busy_to_take_carries_its_words(self):
+        def busy_compile(index, method, path):
+            if method == "POST" and path.startswith("/api/v2/runs"):
+                return (STATUS, 503, BUSY_BODY)
+            return FORWARD
+
+        walk = self.walks["eda"]
+        proxy = self.proxy(plan=busy_compile)
+        ctx = self.state(walk, proxy.url)
+        argv = kinds("eda", ctx)["test"]
+        since = proxy.mark()
+        code, axi = self.call(walk, ctx, argv)
+        attempts = proxy.attempts(since)
+        outcome = Outcome("eda", "a compile record refused busy", argv, code, axi, attempts,
+                          "yes")
+        self.assertIn(("POST", "busy", "/api/v2/runs/compile"),
+                      [tuple(a) for a in attempts], outcome.where())
+        self.assertIn(BUSY_BODY["error"], str(axi.get("error") or ""), outcome.where())
+        self.assert_words([outcome])
+
     def test_the_lines_that_offer_abort_cycle_skip_and_cycle_add_run_as_named(self):
         def verify_done(walk, ctx):
             axi = walk.setup(ctx, "plan-file", "--cr", CR, "--cycle", "a", "--cycle-kind",
