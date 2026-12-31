@@ -17,8 +17,10 @@ The feature, on every client:
     it runs;
   - the call was sent and its answer lost (`resend: check`): first, the
     read that shows whether it was stored, its ids filled in: the home view
-    with `--agent <id>` for a session verb. (`orchestrator-event`'s
-    `activity` was tried on a real board and shows no note: it is left out.)
+    with `--agent <id>` for a session verb. `orchestrator-event`'s note no
+    command shows (`activity` was tried on a real board): its first line says
+    so in words, offers no command as the proof, and names the project's
+    page.
 
 Each client's real `main()` runs in process; its transport is
 `tests/client/resend_faults.py`'s `FaultyTransport`, which fails every
@@ -235,6 +237,24 @@ class ARefusalSaysWhatHelpsInTheBoardsWordsTest(unittest.TestCase):
                                      f"{run.where()}")
                     self.assertEqual([w for w in words if w in verbs and w != expected[0]], [],
                                      f"the read alone, no write: {run.where()}")
+
+    def test_a_lost_orchestrator_event_says_no_command_shows_it_and_names_the_projects_page(self):
+        # No command of a client shows an orchestrator's note stored: the
+        # first line says so in words, offers no command as the proof, and
+        # names the project's page, with no address in it.
+        for stack in CLIENT_SCRIPTS:
+            calls, verbs = self.calls(stack)
+            with self.subTest(client=stack):
+                run = self.run_on(stack, calls["orchestrator-event"],
+                                  FaultyTransport("a connection cut with no answer"))
+                self.assertEqual(run.axi.get("resend"), "check", run.where())
+                lines = help_lines(run.axi)
+                self.assertTrue(lines, run.where())
+                self.assertEqual(named_commands(lines[:1], verbs), [],
+                                 f"no command offered as the proof: {run.where()}")
+                self.assertIn("page", lines[0].lower(), f"the project's page: {run.where()}")
+                self.assertEqual(server_addresses(lines[0]), [], run.where())
+                self.assert_never_says_check_it_runs(run)
 
 
 if __name__ == "__main__":

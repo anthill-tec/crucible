@@ -845,7 +845,7 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
         # read was tried: it shows the write stored. `orchestrator-event`
         # (`activity` shows no note), `release-propose` (no read shows a
         # proposal with no CR) and `gate-report` (no read shows a gate) have
-        # none that does, and are left out.
+        # none that does: the next test.
         def lost_writes(_index, method, path):
             return FORWARD if method == "GET" or "/agents/heartbeat" in path else FORWARD_DROP
 
@@ -898,6 +898,42 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                     code, read = self.call(walk, ctx, words)
                 self.assertIs(read.get("ok"), True,
                               f"the read runs as printed: {describe('python', 'the read', words, code, read)}")
+
+
+    def test_a_lost_write_no_command_shows_says_so_and_names_the_projects_page(self):
+        # No command of a client shows these stored: the first line says so
+        # in words, offers no command as the proof, and names the project's
+        # page, with no address in it.
+        def lost_writes(_index, method, path):
+            return FORWARD if method == "GET" or "/agents/heartbeat" in path else FORWARD_DROP
+
+        walk = self.walks["python"]
+        cases = (
+            ("orchestrator-event", PLAN_OPEN_STEPS[:1],
+             ["orchestrator-event", "--agent", ORCHESTRATOR, "--type", "note", "--text", "lost"]),
+            ("release-propose", PLAN_OPEN_STEPS[:1],
+             ["release-propose", "--label", "7.7.9", "--target", "2027-03-01",
+              "--agent", ORCHESTRATOR]),
+            ("gate-report", CYCLE_ACTIVE_STEPS,
+             ["gate-report", "--outcome", "passed", "--commit", COMMIT, "--agent",
+              ORCHESTRATOR]),
+        )
+        for verb, steps, argv in cases:
+            with self.subTest(verb=verb):
+                proxy = self.proxy(plan=lost_writes)
+                ctx = self.state(walk, proxy.url, steps=steps, agent=False, label="unshown")
+                code, axi = self.call(walk, ctx, argv)
+                where = describe("python", "a write's answer lost", argv, code, axi,
+                                 proxy.attempts())
+                self.assertEqual(axi.get("resend"), "check", where)
+                lines = help_lines(axi)
+                self.assertTrue(lines, where)
+                self.assertEqual(named_commands(lines[:1], walk.verbs), [],
+                                 f"no command offered as the proof: {where}")
+                self.assertIn("page", lines[0].lower(), f"the project's page: {where}")
+                self.assertEqual(server_addresses(lines[0]), [], where)
+                self.assertEqual([line for line in lines
+                                  if any(w in line for w in SAYS_CHECK_IT_RUNS)], [], where)
 
 
 if __name__ == "__main__":
