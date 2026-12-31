@@ -53,6 +53,24 @@ Releases before 0.3.0 are described only on GitHub Releases.
     dispatcher reports the session.
   - The read lives in `clients/_crucible_caller.py`. Rust's `smoke-test` now follows `clippy`, and eda's `scope`
     follows `integration`, so every command is still reached.
+- **A refused answer says whether to send it again** (CR-CRU-343). Every `ok:false` envelope of every verb, on all
+  seven clients, carries `resend` beside `error`; an accepted one carries none, and `error`, the exit and the plain
+  stderr line are unchanged.
+  - `yes` when the board was never reached, answered busy (503), or a read got no answer; `no` for a wrong call, a
+    refusal of the client's own, a 4xx, or a run or gate that was filed; `check` when a write was sent and its answer
+    lost (timed out, cut, no JSON, another 5xx), or a write was stored and a later call failed. The word comes from
+    what the transport saw, never from the words of `error`. A heartbeat is harmless, and the caller's session read
+    never counts. The table is the contract's, `docs/CONTRACT-dispatcher-and-crucible.md` §6.
+  - A run whose tests ran and whose filing got `yes` names `auto-ingest --agent <id> --reports <folder>` where it
+    left its reports in a folder (bun, mvn, arduino).
+  - A client's refusal for a project with no key in its `.env` is now an `ok:false` envelope with its words, not a
+    bare line on stderr. Maven's `auto-ingest` with no reports now answers with an envelope.
+  - `cycle-add`, `cycle-done` and `milestone` refused by the board carry the board's words in `error`; a `milestone`
+    the board refused is no longer said to be unreachable. eda's compile record that the board refused carries its
+    words too.
+  - The lines that offer `abort` (after `checkpoint`, `stop`, and in the board's lane refusal) and `cycle-skip` name
+    `--reason`, `--cause` and `--spec-ref`, which the command requires, so they run as they stand.
+  - Writes keep having no time bound: a board that takes a write and never answers holds the client.
 
 ### Changed
 

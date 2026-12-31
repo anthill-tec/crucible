@@ -48,6 +48,7 @@ axi:
 | `count`     | The number of `plans[]` rows — the open plans (unaffected by the `--fields` column projection); `0` on an empty or unavailable board. | 5 |
 | `filed`     | The number of plans the project has ever filed, whatever their status (open, closed or aborted). Published by the server over all of the project's plans; `null` in the unavailable degrade, where the number is unknown, not zero. | 5 |
 | `help`      | A block of CONCRETE next-step commands for the terminal state reached (see Terminal states), and the doors the home view opens (see "What every answer names next"). | 9 (next-steps) |
+| `resend`    | On every `ok:false` envelope of every verb, and on no other: whether to send the same call again, as it is — `yes`, `no` or `check` (see "A refused answer says whether to send again"). | 5 |
 
 `lastClosedCr` and `filed` are project facts the SERVER publishes on every
 `GET …/plans` response, computed over all of the project's plans whatever `status`,
@@ -174,6 +175,24 @@ command the client has. One module decides it for the seven clients,
   <the active cycle>`.
 - **Short:** no answer names the command just called with the same arguments, and
   `--fields` that narrowed `help` away gains none.
+
+### A refused answer says whether to send again
+
+Every `ok:false` envelope carries `resend` right after `error` (after `events`
+when it has no `error`); `--format json` carries it too, and the plain stderr line
+stays as it is. The word is worked out in one place, `resend_word`
+(`_crucible_axi.py`), from what the transport saw of each request the command
+made (`http_request`), never from the words of `error`: `no` for a wrong call, a
+refusal of the client's own, a 4xx, or a run or gate filed; `yes` for a board
+never reached, busy (503), or a read that got no answer; `check` once a write was
+sent and its answer lost, or a write was stored and a later call failed. A
+heartbeat is harmless, and the caller's session read is no part of the command.
+The table and its limits are the contract's:
+[`docs/CONTRACT-dispatcher-and-crucible.md` §6](../docs/CONTRACT-dispatcher-and-crucible.md).
+Where a run's tests ran and the filing failed with `yes`, the answer names
+`auto-ingest --agent <id> --reports <folder>` when the run left its reports in a
+folder: file those; where it names none, run the command again, since nothing was
+filed. Writes have no time bound.
 
 ### The caller's session: the report that is due, and silence
 

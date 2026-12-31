@@ -148,7 +148,7 @@ Each is needed for the board to be true. How it is done is Model B's.
    - **the agent's own client,** which runs the tests and files them under the agent's id and cycle. The dispatcher gives it both, and never files those runs again. This is Model B's way;
    - **or the dispatcher,** where agents can't run the client: it hands on the folder the reports were written to, untouched, under that agent's id.
 10. **Leave out what it doesn't know.** Never send 0 or a guess: a missing figure reads *unknown*.
-11. **Never wait for Crucible.** If the board is down or answers 503, the agent's work goes on, and the report is sent again later (see §6 on sending again).
+11. **Never wait for Crucible.** If the board is down or answers 503, the agent's work goes on, and the report is sent again later, within §6's limits: only what an answer's `resend` allows is sent again.
 12. **Report plan quota** when the provider tells it: the plan's windows and the share used.
 13. **Report what passes between two agents:** from whom, to whom, when, and in a few words what for: *asks*, *answers*, *hands over*. Never the text itself (from 1.2.0).
 
@@ -176,7 +176,8 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
   cycle's counts.
 - **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one
-  that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy.
+  that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. **Every refused answer also carries `resend`** beside `error`: `yes`, `no` or `check`, whether to send
+  the same call again as it is (§6). An accepted answer carries none, and the words of `error` and the exit stay as they are.
 - **`auto-ingest` takes a folder whole or not at all.** Every `junit.xml` and `TEST-*.xml` in it is read first. If one can't be, because it is cut short or isn't a report, nothing is filed, and the answer names it.
   Mend the folder and send it again: nothing is counted twice. A report of no tests is filed, as a run of 0.
 - **Give the folder's full path.** A relative one is read from `--project-dir`, not from where the dispatcher runs.
@@ -187,22 +188,41 @@ refused. The session commands and `quota` also take their report whole as JSON w
 
 | If the dispatcher | Today the server | So, until 1.2.0 |
 | --- | --- | --- |
-| sends a start twice | opens a second session, and the first ends *unknown* | send it again only when no answer came. If the first had arrived after all, the second takes its place |
+| sends a start twice | opens a second session, and the first ends *unknown* | send it again only on `resend: yes`. A start with no answer (`check`) is noted as uncertain, not started again (below) |
 | sends a run twice | counts it twice | send a run once, and don't repeat it when unsure |
 | reports a state or a spend late | places it when it arrives | report states and spend as they happen |
 | starts a role not in the list | refuses it | use *report* for any other role |
-| gets exit 1 and must know whether to send again | says so only in the words of `error`: *connection failed*, or that it is busy | send again on those two, and on nothing else |
+| gets exit 1 and must know whether to send again | says so in `resend`, beside `error` (below) | send again on `yes` only; on `check`, read the board first |
 | wants to know whether an agent has an open session | has no command for it | keep its own record of what it started and ended |
 | says which session a run belongs to | can't take it | rely on `--agent`: the run joins that agent's open session |
 
 **Sending again, when the board was away:**
 
-- **Exit 0** is taken, and **exit 2** is a wrong call: neither is sent again. **Exit 1** is sent again only with *connection failed*, which never arrived, or busy, which was not stored. Anything else may be on the board
-  already.
+- **Exit 0** is taken, and **exit 2** is a wrong call: neither is sent again. **Exit 1** is sent again only when its `resend` says `yes`. The word comes from what the client saw at the transport and the
+  status, never from the words of `error`:
+
+| What happened | `resend` |
+| --- | --- |
+| the call was wrong: a field missing or not allowed, an unknown command or option (exit 2) | `no` |
+| the client refused it before anything was sent: no project, no report in the folder, one that can't be read, a run that needs its cycle, a tier with no target | `no` |
+| the board answered 4xx | `no` |
+| a run or a gate was filed (its tests failed): sending it again would count it twice | `no` |
+| the board was never reached: refused connection, unknown host, connect timed out | `yes` |
+| the board answered 503, busy: nothing was stored | `yes` |
+| a read failed for want of an answer | `yes` |
+| a write was sent and no answer came, or only part of one: read timed out, connection cut, an answer that is no JSON, any other 5xx | `check` |
+| a command of several calls stored one, and a later call failed | `check` |
+
+- **A heartbeat is harmless,** and never makes a command `check`. The caller's own session read, which a client makes before the command, is no part of it and never counts.
+- **`yes` on a run whose tests ran:** where the answer names a folder (`auto-ingest --agent <id> --reports <folder>`), file those reports; where it names none, run the command again, since nothing was
+  filed.
+- **A write has no time bound.** A board that takes a write and never answers holds the client until it does; only reads are bounded.
 - **Send in the order it happened, and of states and spends only the newest.** The board takes the spend that arrives last as the total, and draws a state where it arrives: an old spend would lower the figure, an old
   *blocked* would draw a wait that is over.
 - **Give a start and an end their true times,** `--started-at` and `--ended-at`.
-- **A start with no answer:** wait until the call can no longer arrive, then send `session-state --agent`. Start again only if it is refused because the agent *has no open session*.
+- **No blanket replay.** These limits narrow §4's point 11: nothing is sent again because the board was away, only what `resend` says `yes` to.
+- **A start with no answer** (`check`) is noted as uncertain and isn't started again: a start sent again opens a second session. Wait until the call can no longer arrive, then send `session-state --agent`.
+  Start again only if it is refused because the agent *has no open session*.
 - **A run with no answer** is not sent again by anyone. The dispatcher notes it as uncertain, so that the loss can be seen.
 - ***Abandoned* is no end.** A session that reports again is at work again, so one whose dispatcher died can still be ended by another that finds its record.
 
@@ -258,7 +278,8 @@ Case 4 is the dispatcher's only where it is the writer of test runs (§4, 9); el
 
 One try with both real ends comes last, to confirm it, and finds nothing new if both have kept to the contract.
 
-Crucible's own side passes cases 1 to 6, with a stand-in dispatcher that uses the commands, as part of its test suite. Cases 7 and 8 wait for 1.2.0.
+Crucible's own side passes cases 1 to 6, with a stand-in dispatcher that uses the commands, as part of its test suite. They are evidence of Crucible's side only, not of a dispatcher's. Cases 7 and 8
+wait for 1.2.0.
 
 ## 10 What we asked of Model B, and its answers
 

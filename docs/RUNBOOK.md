@@ -994,6 +994,26 @@ that breaks it is refused with exit 2, `ok:false`, an error naming the field
 and `help` naming `<verb> --help`. A report the board refuses answers the
 board's error and help, with exit 1. Each verb's `--help` lists its flags.
 
+**Whether to send it again.** Every refused answer, of these verbs and of
+every other, carries `resend` beside `error`: `yes` (it never arrived, or the
+board was busy and kept nothing), `no` (the call was wrong or was refused, or a
+run was filed), or `check` (it was sent and its answer was lost, so it may be on
+the board: read before sending). An accepted answer carries none:
+
+```text
+axi:
+  verb: session-state
+  ok: false
+  tier: none
+  events: []
+  error: "connection failed: [Errno 111] Connection refused (is Crucible running at http://<host>:<port>? …)"
+  resend: yes
+```
+
+A start answered `check` is not started again: a second start opens a second
+session. The table and its limits are the dispatcher contract's
+(`docs/CONTRACT-dispatcher-and-crucible.md` §6).
+
 **Reading sessions back.**
 
 ```bash
@@ -1764,7 +1784,8 @@ holds more than one); `lane` is `track-<n>`, or `null` for the Solo and the
 Mainline lane. `plan-file` prints the same fields in its `ok: false` envelope, with
 `cr` still the requested CR. **To free the lane**, close the holder's plan
 (`cr-close --cr <openCr> --commit <sha> --agent <agentId>`) or abort it
-(`abort --cr <openCr> --user-approved --agent <agentId>`, with its change record),
+(`abort --cr <openCr> --user-approved --reason <reason> --cause
+<spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>`, its change record),
 then file again; `next` shows what the board holds.
 
 The wave guard answers before this one: a plan for a CR in another wave while a

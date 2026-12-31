@@ -4,7 +4,7 @@ Each command of [the contract between the dispatcher and Crucible](CONTRACT-disp
 
 Made from real calls against a scratch board by `tests/client/fleet/integration/test_the_dispatcher_command_examples_are_made_from_real_calls.py`. Never edit it by hand: when the commands change, the test fails, and the file is written anew with `DISPATCHER_EXAMPLES_WRITE=1` set for that test.
 
-Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. Send a refusal again only when its error says *connection failed*, or that the board is busy.
+Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. **Every refused answer also carries `resend`** beside `error`: `yes`, `no` or `check`, whether to send the same call again as it is (§6). An accepted answer carries none, and the words of `error` and the exit stay as they are. Send a refused call again only when its `resend` says `yes`; on `check`, look at the board first (the contract's §6).
 
 **Placeholders:**
 
@@ -40,7 +40,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: session-state --session <session-id-1> --state working — or blocked,session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-1> --agent red-1 --state working — or blocked,session-spend --session <session-id-1> --agent red-1 --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -71,7 +71,7 @@ axi:
   events: []
   session: <session-id-2>
   changed: true
-  help[2]: session-state --session <session-id-2> --state working — or blocked,session-spend --session <session-id-2> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-2> --agent green-1 --state working — or blocked,session-spend --session <session-id-2> --agent green-1 --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: green-1
@@ -93,6 +93,7 @@ axi:
   tier: none
   events: []
   error: "role must be one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report (got \"PLANNER\")"
+  resend: no
   help[1]: session-start --help
   context:
   warnings: []
@@ -113,6 +114,7 @@ axi:
   tier: none
   events: []
   error: "session-start needs --agent <id>: the agent the session is started for (sent as agentId)"
+  resend: no
   help[1]: session-start --help
   context:
   warnings: []
@@ -133,6 +135,7 @@ axi:
   tier: none
   events: []
   error: "startedAt <time-ms> is more than 5 minutes ahead of the board's clock (<time-ms>); report it on a clock within that of the board's, or leave it out for the board's own"
+  resend: no
   help[1]: session-start --agent red-2 --role RED — start the agent's session
   context:
     projectKey: <project-key>
@@ -155,6 +158,7 @@ axi:
   tier: none
   events: []
   error: "cr OTHER-1 is not the CR of cycle <cycle-id>, which is EXAMPLES-1"
+  resend: no
   help[1]: "cycle <cycle-id> belongs to EXAMPLES-1: name that CR, or leave cr out and the cycle's CR is taken"
   context:
     projectKey: <project-key>
@@ -178,7 +182,7 @@ axi:
   events: []
   session: <session-id-3>
   changed: true
-  help[2]: session-state --session <session-id-3> --state working — or blocked,session-spend --session <session-id-3> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-3> --agent report-1 --state working — or blocked,session-spend --session <session-id-3> --agent report-1 --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: report-1
@@ -203,7 +207,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned",session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-1> --agent red-1 --state working — when the work goes on,session-spend --session <session-id-1> --agent red-1 --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -226,7 +230,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned",session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
+  help[2]: session-spend --session <session-id-1> --cost-usd <usd> — the spend so far,session-state --session <session-id-1> --state blocked — when the work waits on something
   context:
     projectKey: <project-key>
   warnings: []
@@ -247,6 +251,7 @@ axi:
   tier: none
   events: []
   error: "state must be one of working | blocked | done (got \"paused\")"
+  resend: no
   help[1]: session-state --help
   context:
   warnings: []
@@ -267,6 +272,7 @@ axi:
   tier: none
   events: []
   error: agent never-started has no open session in this project
+  resend: no
   help[1]: session-start --agent never-started --role <role> — start the agent's session
   context:
     projectKey: <project-key>
@@ -289,6 +295,7 @@ axi:
   tier: none
   events: []
   error: "connection failed: [Errno 111] Connection refused (is Crucible running at <board>? the address is `[client] url` from the project's crucible.toml, then the install's; with neither declaring one the client refuses)"
+  resend: yes
   help[2]: "check the Crucible server is running / reachable at <board>",session-state --help
   context:
     projectKey: <project-key>
@@ -312,6 +319,7 @@ axi:
   tier: none
   events: []
   error: "the board was busy: another process held its store; nothing was stored, send it again"
+  resend: yes
   help[1]: "the board was busy and kept nothing: send this again in a moment"
   context:
     projectKey: <project-key>
@@ -338,7 +346,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned"
+  help[2]: session-state --session <session-id-1> --agent red-1 --state working — or blocked,"session-end --session <session-id-1> --agent red-1 --end-state done — the session's end, or abandoned"
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -360,6 +368,7 @@ axi:
   tier: none
   events: []
   error: spend is required
+  resend: no
   help[1]: session-spend --help
   context:
   warnings: []
@@ -405,6 +414,7 @@ axi:
   tier: none
   events: []
   error: "endState must be one of done | abandoned | unknown (got \"finished\")"
+  resend: no
   help[1]: session-end --help
   context:
   warnings: []
@@ -425,7 +435,8 @@ axi:
   tier: none
   events: []
   error: session <session-id-1> has ended already; this end differs in endState
-  help[2]: "session <session-id-1> has ended already, and an end is final; this end differs in endState",unregister --agent <agentId> — the end of the agent's work
+  resend: no
+  help[1]: "session <session-id-1> has ended already, and an end is final; this end differs in endState"
   context:
     projectKey: <project-key>
   warnings: []
@@ -504,6 +515,7 @@ axi:
   tier: none
   events: []
   error: no junit.xml or TEST-*.xml in <empty-folder>; nothing was filed
+  resend: no
   help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>
@@ -527,6 +539,7 @@ axi:
   tier: none
   events: []
   error: the reports folder <missing-folder> does not exist; nothing was filed
+  resend: no
   help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>
@@ -550,6 +563,7 @@ axi:
   tier: none
   events: []
   error: "<unreadable-folder>/TEST-cut.xml can't be read: it is cut short (unterminated opening tag); nothing was filed"
+  resend: no
   help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>
@@ -572,6 +586,7 @@ axi:
   tier: none
   events: []
   error: "the project has an active cycle (<cycle-id>) and this run would carry none: agent report-1 is bound to no cycle and neither --cycle nor --release was given; nothing was filed"
+  resend: no
   help[2]: "auto-ingest --project-dir <project-dir> --agent report-1 --reports <reports-folder> --cycle <cycle-id> — the run again, in the project's active cycle","register --agent report-1 --role <role> --cycle <cycle-id> — or register the agent bound to that cycle first, then re-run"
   context:
     projectKey: <project-key>
@@ -594,6 +609,7 @@ axi:
   tier: none
   events: []
   error: "unrecognized arguments: --session <session-id-1>"
+  resend: no
   help[1]: auto-ingest --help
   context:
   warnings: []
@@ -638,6 +654,7 @@ axi:
   tier: none
   events: []
   error: "the following arguments are required: --text"
+  resend: no
   help[1]: orchestrator-event --help
   context:
   warnings: []
@@ -722,6 +739,7 @@ axi:
   tier: none
   events: []
   error: plan is required
+  resend: no
   help[1]: quota --help
   context:
   warnings: []
