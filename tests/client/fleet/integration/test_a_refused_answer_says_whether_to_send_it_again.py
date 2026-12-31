@@ -779,7 +779,10 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
 
     def test_every_verb_refused_with_the_boards_addresses_prints_none_of_them_on_stderr(self):
         # The board's words, never its addresses or its help, on stderr as on
-        # stdout: the plain line's `error=` is the envelope's `error`.
+        # stdout: the plain line's `error=` is the envelope's `error`. The
+        # plain line is the verb's own (`<verb>: ok=False …`); another line
+        # (`pre-merge-gate milestone: …`) reports another post, and holds no
+        # address either.
         def job(stack, walk):
             proxy = self.proxy(plan=fault_everything((STATUS, 404, ADDRESSED_REFUSAL)))
             ctx = self.state(walk, proxy.url, steps=(), agent=False, label="addressed")
@@ -792,7 +795,8 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                     continue
                 text = "\n".join(err)
                 wrong = server_addresses(text) + [w for w in BOARD_HELP_WORDS if w in text]
-                plain = [m.group(1) for line in err if "ok=False" in line
+                plain = [m.group(1) for line in err
+                         if line.startswith(f"{axi.get('verb')}:") and "ok=False" in line
                          for m in [_PLAIN_ERROR.search(line)] if m]
                 wrong += [f"error={said!r}" for said in plain
                           if said != str(axi.get("error"))]
