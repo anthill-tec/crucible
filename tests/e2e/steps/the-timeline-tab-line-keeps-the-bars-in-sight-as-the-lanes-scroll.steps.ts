@@ -98,8 +98,10 @@ function readLayout(): Layout {
     const middle = (b.left + b.right) / 2;
     if (middle < viewBox.left || middle > viewBox.right) continue;
     const clip = clipOf(tick);
-    for (const w of textBoxesIn(tick)) {
-      parts.push({ part: "the axis", id: `timeline-axis-tick@${tick.getAttribute("data-at") ?? ""}`, box: w, clip });
+    // Each word by its place within its tick: a day and a clock of the same
+    // width share a left, and each is compared with itself.
+    for (const [i, w] of textBoxesIn(tick).entries()) {
+      parts.push({ part: "the axis", id: `timeline-axis-tick@${tick.getAttribute("data-at") ?? ""}#${String(i)}`, box: w, clip });
       axisWords.push(w);
     }
   }
