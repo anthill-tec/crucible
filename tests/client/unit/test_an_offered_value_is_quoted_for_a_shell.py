@@ -111,7 +111,9 @@ class AnOfferedValueIsQuotedForAShellTest(unittest.TestCase):
         checked = []
         for line in help_lines(run.axi):
             head = line.partition(" — ")[0].strip()
-            if flag not in head:
+            if flag not in head or f"{flag} <orchestrator>" in head:
+                # An orchestrator's command offered to an agent names the
+                # orchestrator, never the id the answer was given.
                 continue
             words, got = self.parsed(stack, head, dest)
             checked.append(head)
