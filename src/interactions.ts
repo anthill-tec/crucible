@@ -402,6 +402,15 @@ export function createSandeshMessagesTables(db: Database): void {
       PRIMARY KEY (project, sent_ms, seq)
     ) WITHOUT ROWID;
   `);
+  createSandeshReplyIndex(db);
+}
+
+/** The index a message's answers are found by: those of its own store that name it. */
+export const SANDESH_REPLY_INDEX = "idx_sandesh_messages_store_reply";
+
+/** Create the index of the messages by what they answer, in their own store. */
+export function createSandeshReplyIndex(db: Database): void {
+  db.exec("CREATE INDEX IF NOT EXISTS idx_sandesh_messages_store_reply ON sandesh_messages (store, in_reply_to)");
 }
 
 /** A field holding a whole number above 0, or absent when `required` is false. */

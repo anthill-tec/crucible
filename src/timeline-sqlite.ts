@@ -11,12 +11,13 @@ import type { Database } from "bun:sqlite";
 import { SESSION_ROW_COLUMNS, sessionOf, telemetryEntryOf } from "./agent-sessions.ts";
 import type { SessionRow, StatusReading, TelemetryRow } from "./agent-sessions.ts";
 import { eventOf, partyRead, projectsNamed } from "./interactions.ts";
-import type { EventRow, MappedProject, SandeshMessage, SandeshRecipient } from "./interactions.ts";
+import type { EventRow, MappedProject, SandeshRecipient } from "./interactions.ts";
 import type {
   TimelineCr,
   TimelineData,
   TimelineExtent,
   TimelineGate,
+  TimelineMessage,
   TimelineReach,
   TimelineRecords,
   TimelineWindow,
@@ -103,6 +104,7 @@ interface MessageRow {
   from_address: string;
   from_project: string;
   recipients: string;
+  answered_ms: number | null;
 }
 
 function runOf(projectKey: string, row: RunRow): RunEvent {
@@ -304,12 +306,18 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
     return { sessions, telemetry, runs, cycles, merges, events, gates, messages: messages(projectKey, window) };
   }
 
-  /** The messages naming the project's Sandesh name sent in the stretch, each party mapped as the messages read maps it. */
-  function messages(projectKey: string, window: TimelineWindow): SandeshMessage[] {
+  /**
+   * The messages naming the project's Sandesh name sent in the stretch, each
+   * party mapped as the messages read maps it, each with when the first message
+   * of its own store that answers it was sent, by the store's reply index.
+   */
+  function messages(projectKey: string, window: TimelineWindow): TimelineMessage[] {
     const rows = db
       .query<MessageRow, [string, number, number]>(
         `SELECT m.store, m.id, m.in_reply_to, m.sent_at, m.kind, m.subject, m.from_address, m.from_project,
-                m.recipients
+                m.recipients,
+                (SELECT MIN(a.sent_ms) FROM sandesh_messages a
+                  WHERE a.store = m.store AND a.in_reply_to = m.id) AS answered_ms
            FROM sandesh_message_projects p JOIN sandesh_messages m ON m.seq = p.seq
           WHERE p.project = ${SANDESH_NAME} AND p.sent_ms >= ? AND p.sent_ms < ?
           ORDER BY p.sent_ms, p.seq`,
@@ -353,6 +361,7 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
       subject: row.subject,
       from: partyRead(from, mapping, projectKey),
       recipients: recipients.map((party) => partyRead(party, mapping, projectKey)),
+      ...(row.answered_ms !== null ? { answeredAt: row.answered_ms } : {}),
     }));
   }
 
