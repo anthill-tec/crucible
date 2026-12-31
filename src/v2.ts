@@ -1368,22 +1368,18 @@ function handleAgentsList(store: Store, req: Request, url: URL): Response {
     planOfCycleByProject.set(projectKey, planOfCycle);
   }
   const agents = listed.map((agent) => {
-    const lastRunAt = store.lastRunTimestamp(agent.projectKey, agent.agentId);
-    const idle =
-      agent.liveness !== "tombstoned" && !running.has(`${agent.projectKey}\u0000${agent.agentId}`);
-    const sealedAt =
-      lastRunAt !== null && lastRunAt >= agent.firstSeen ? lastRunAt : agent.lastSeen;
+    const tombstoned = agent.liveness === "tombstoned";
+    const idle = !tombstoned && !running.has(`${agent.projectKey}\u0000${agent.agentId}`);
     return {
       ...agent,
-      runtime_ms:
-        agent.liveness === "tombstoned"
-          ? Math.max(0, sealedAt - agent.firstSeen)
-          : now - agent.firstSeen,
+      runtime_ms: tombstoned ? sealedRuntime(store, agent) : now - agent.firstSeen,
       ...(idle
         ? {
+            // The line names the last run by its outcome, kept on the row
+            // apart from what the agent said, and that outcome's own time.
             idleLine: idleLine(
-              agent,
-              lastRunAt,
+              { ...agent, message: agent.lastOutcome ?? agent.message },
+              agent.lastOutcomeAt ?? null,
               now,
               planOfCycleByProject.get(agent.projectKey) ?? new Map<number, Plan>(),
             ),
@@ -1395,15 +1391,26 @@ function handleAgentsList(store: Store, req: Request, url: URL): Response {
 }
 
 /**
+ * A tombstoned agent's sealed running time: to its last run when that run
+ * came after its latest registration, else to when it was last seen.
+ */
+function sealedRuntime(store: Store, agent: LiveAgent): number {
+  const lastRunAt = store.lastRunTimestamp(agent.projectKey, agent.agentId);
+  const sealedAt = lastRunAt !== null && lastRunAt >= agent.firstSeen ? lastRunAt : agent.lastSeen;
+  return Math.max(0, sealedAt - agent.firstSeen);
+}
+
+/**
  * §S3/R1 — idle is the board's word: an agent with no open run reads
  * `idle · <role> · <CR> · cycle <n>/<m> · last run <message>, <age>` — `<CR>`
  * the bound cycle's plan's CR, `n` the cycle's 1-based place in that plan's
  * cycle order whatever its status, `m` the plan's cycle count; `cycle #<id>`
  * when `planOfCycle` holds no plan for the cycle; `no cycle bound` in place
  * of the cycle when it holds no binding — composed here at read time
- * from its binding and its last run event; the message carries the outcome or
- * refusal the ingest routes wrote (§S2). An agent that never ran says when it
- * was last seen instead. Served as an ADDITIVE `idleLine` — absent while a
+ * from its binding and its last run's outcome: the caller hands the outcome
+ * or refusal the ingest routes kept on the row as `agent.message`, and its
+ * time as `lastRunAt` — never what the agent said since. An agent with no
+ * outcome says when it was last seen instead. Served as an ADDITIVE `idleLine` — absent while a
  * run is open or the agent is tombstoned — so the raw `message` is untouched.
  */
 export function idleLine(
@@ -1810,7 +1817,7 @@ function refuseIngest(
   attach: { fail: Response; refusal?: string },
 ): Response {
   if (attach.refusal !== undefined) {
-    store.atomically(() => store.touchAgent(projectKey, agentId, { message: attach.refusal }));
+    store.atomically(() => store.touchAgent(projectKey, agentId, { outcome: attach.refusal }));
   }
   return attach.fail;
 }

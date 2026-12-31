@@ -98,9 +98,9 @@ Feature: An agent's card keeps a long running file inside it
 
   Scenario: a card whose idle line holds one long token keeps it inside the card
     Given a project named "Long Idle Line Project" is registered
-    And an online agent "long-idle-runner" with message "warming up" is registered on that project
+    And an active cycle is filed for a CR whose id is one 240-character token
+    And an online GREEN agent "long-idle-runner" is registered on that project bound to that cycle
     And a passing 1-test run is ingested for agent "long-idle-runner" on that project
-    And an online agent "long-idle-runner" is registered on that project with one 240-character token as its message
     And the viewport is 1280x800
     When I open the workspace for that project
     Then the agent row for "long-idle-runner" reads an idle line holding that long token within 6 seconds

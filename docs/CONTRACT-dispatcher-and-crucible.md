@@ -270,5 +270,5 @@ Answered in #3434, 2026-12-29, from its rulings; the full answers are there.
    measured.
 4. Can the dispatcher send the tree of §3 from a swarm config? What is missing from its form, or in the way: a role with two directors, groups that form while they work, names that change? **Yes, once there is a config;** nothing is missing for its own two shapes.
 5. Does everything that passes between two agents pass through the dispatcher, or do some tools let them speak directly? **In Model B none passes.** A program can start agents of its own, which the dispatcher doesn't see.
-6. Which templates will the set begin with? **None is ruled yet:** solo and multi-track are the candidates. Each becomes a case that both sides test (§9, case 7), so that a new template never needs a change in Crucible.
+6. Which templates will the set begin with? **Solo and multi-track,** by Model B's existing definitions (Genesis, 2026-12-29). Each becomes a case that both sides test (§9, case 7), so that a new template never needs a change in Crucible.
 7. When is it due? **No date.** It follows Crucible 1.1.0 and Model B's own review.

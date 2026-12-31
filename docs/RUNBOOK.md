@@ -798,6 +798,23 @@ with a PATCH on the project: `{"liveness": {"t1_ms": …, "t2_ms": …, "t3_ms":
 registered until it unregisters, so its next verb works. Every other role is
 removed as before.
 
+**A silent orchestrator with an open session reads `stale`.** Its session is
+never abandoned for silence, so the agents' read (`GET /api/v2/agents`) never
+calls it `tombstoned`: past the tombstone time, however long, it reads `stale`,
+keeps its idle line, its running time goes on, and it counts among the agents
+online in the projects' read. Once its session ends, or with none started, it
+reads `tombstoned` as before; so does any other role with an open session. Its
+open runs are swept all the same: a run it left open is aborted `agent died`
+once it has been silent past the tombstone time, as for any agent.
+
+**The idle line names the last run by its outcome.** An agent's row keeps its
+last run's outcome (a test run's tally, a compile or lint record, a refusal)
+and that outcome's time, written only by the ingest routes. The line reads
+`last run <outcome>, <its age>`, whatever the agent said since; a run that
+writes no outcome (an abort, a gate) leaves it as it was. With no outcome on
+the row, as after registering anew once it unregistered, it reads `seen <age>`.
+The agent's raw `message` is unchanged.
+
 **A finished cycle frees its agents.** When a cycle becomes done, every agent
 bound to it is unbound. When a plan is closed or aborted, every agent bound to
 any of its cycles is unbound. Only the binding is cleared: the agent's
@@ -3018,8 +3035,8 @@ The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
 ```text
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v26)
-[crucible] migrated store schema v0 -> v26 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v36)
+[crucible] migrated store schema v0 -> v36 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and

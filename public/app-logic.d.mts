@@ -878,6 +878,14 @@ export declare function timelineSessionLost(
   lostAfterMs: number | null,
   now: number,
 ): boolean;
+export declare function thresholdAsks<
+  A extends { projectKey: string; agentId: string; lastSeen?: number; liveness?: string; role?: string },
+>(
+  agents: readonly A[],
+  sessionOf: (agent: A) => { status?: string; lastSeen?: number; role?: string; actor?: string } | undefined,
+  windowOf: (projectKey: string) => { staleAfterMs: number; tombstoneAfterMs: number; pruneAfterMs: number },
+  asked: ReadonlyMap<string, { tries: number; last: number }>,
+): { thresholds: Array<{ key: string; askAt: number }>; next: number };
 export declare function timelineExtentAt(
   extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
   now: number,

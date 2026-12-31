@@ -19,12 +19,12 @@
 // builds to; figures and states are pinned, never whole sentences):
 //   agent-session       inside the agent's `agent-row`, only when the agent
 //                       has a session; `data-session-id` is the session's id
-//   session-state       working | blocked | abandoned | … | unknown
+//   session-state       working | blocked | abandoned | … | state unknown
 //   session-role        the session's role
 //   session-cycle       the cycle it is attributed to
-//   session-model       its model, or unknown
+//   session-model       its model, or model unknown
 //   session-elapsed     time so far
-//   session-spend       its cost ($), notional on a plan, or unknown; the
+//   session-spend       its cost ($), notional on a plan, or spend unknown; the
 //                       board's own derived cost (`derivedCost`) when there is
 //                       one, else the harness's reported one (`spend.costUsd`);
 //                       `data-cost-source` "board" or "harness" says whose,
@@ -33,8 +33,6 @@
 //                       (src/wave-budgets.ts)
 //   session-cap         the cap's cost ($)
 //   session-over-cap    present only while the spend is over the cap
-//   session-last-report a <time> whose `datetime` is when the last spend was
-//                       reported (an abandoned session)
 //   session-toggle      ▾, the control that expands and collapses the card,
 //                       its `aria-expanded` "true" or "false"
 //   session-detail      the expanded session, inside the same card; absent or
@@ -394,7 +392,9 @@ describe("an agent's card shows its newest session, compact by default", () => {
     expect(detailOf(card)).toBeNull();
   });
 
-  test("what nobody reported reads unknown: a session started with no state, no model and no spend", async () => {
+  // Storyboard F27, *The card says what is unknown, and cuts no word*: each
+  // unknown fact is named, never a bare "unknown".
+  test("what nobody reported is named: a session started with no state, no model and no spend reads state unknown, model unknown and spend unknown", async () => {
     setSystemTime(T0);
     const bare: SessionRecord = {
       id: "ses-bare",
@@ -409,9 +409,9 @@ describe("an agent's card shows its newest session, compact by default", () => {
 
     const card = cardOf("bare-agent");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-bare");
-    expect(compact(card, "state")).toBe("unknown");
-    expect(compact(card, "model")).toBe("unknown");
-    expect(compact(card, "spend")).toBe("unknown");
+    expect(compact(card, "state")).toBe("state unknown");
+    expect(compact(card, "model")).toBe("model unknown");
+    expect(compact(card, "spend")).toBe("spend unknown");
     // What was reported is still shown.
     expect(compact(card, "role")).toBe("VERIFY");
     expect(compact(card, "cycle")).toContain("1311");
@@ -548,7 +548,7 @@ describe("the card's cost is the board's own, the harness's beside it", () => {
     expect(card.querySelector('[data-testid="session-spend"]')!.getAttribute("data-cost-source")).toBe("harness");
   });
 
-  test("neither cost reads unknown, says no one's, and is never over its cap", async () => {
+  test("neither cost reads spend unknown, says no one's, and is never over its cap", async () => {
     setSystemTime(T0);
     const session = liveGreen("no-cost", {
       spend: { tokens: { input: 300_000, output: 60_000 } },
@@ -557,7 +557,8 @@ describe("the card's cost is the board's own, the harness's beside it", () => {
 
     const card = cardOf("no-cost");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-no-cost-1");
-    expect(compact(card, "spend")).toBe("unknown");
+    // Storyboard F27: the unknown fact is named.
+    expect(compact(card, "spend")).toBe("spend unknown");
     expect(card.querySelector('[data-testid="session-spend"]')!.hasAttribute("data-cost-source")).toBe(false);
     expect(compact(card, "cap")).toContain("$4.00");
     expect(compactCount(card, "over-cap")).toBe(0);
@@ -611,7 +612,7 @@ describe("a cost whose billing nobody said reads unknown on the card, never as b
 });
 
 describe("a crashed agent's session stays as abandoned", () => {
-  test("a tombstoned agent's card reads its session abandoned, with its last spend and when that was reported", async () => {
+  test("a tombstoned agent's card reads its session abandoned, with its last spend, and says how long it has not been heard for", async () => {
     setSystemTime(T0);
     const startedAt = T0 - 1_200_000;
     const lastReport = startedAt + 700_000; // 11m 40s in
@@ -644,9 +645,11 @@ describe("a crashed agent's session stays as abandoned", () => {
     expect(session.getAttribute("data-session-id")).toBe("ses-crashed");
     expect(compact(card, "state")).toBe("abandoned");
     expect(squash(session)).toContain("96k");
-    const reported = card.querySelectorAll('[data-testid="session-last-report"]');
-    expect(reported).toHaveLength(1);
-    expect(reported[0]!.getAttribute("datetime")).toBe(new Date(lastReport).toISOString());
+    // Beside abandoned, the card says how long it has not been heard: its last
+    // sign of life was 8m 40s ago. No `last report` on its compact lines.
+    expect(squash(card.querySelector('[data-testid="agent-heard"]'))).toBe("not heard for 8m");
+    expect(compactCount(card, "last-report"), "no last report on the compact card").toBe(0);
+    expect(squash(session)).not.toContain("last report");
     // Its time stops at its last sign of life.
     expect(compact(card, "elapsed")).toMatch(/^11m\b/);
   });
@@ -660,10 +663,12 @@ describe("time so far runs while the session is live, and stops at its end or it
     expect(compact(card, "elapsed")).toMatch(/^6m\b/);
     const reads = uiFetchLog.length;
 
-    setSystemTime(T0 + 120_000);
+    // 50 s on, the agent is 54 s silent: under its project's stale threshold
+    // (60 s), whose passing would rightly read the agents again.
+    setSystemTime(T0 + 50_000);
     await waitUntil(
-      () => /^8m\b/.test(compact(cardOf("ticking"), "elapsed")),
-      "the live session's time so far reads 8m once the clock is two minutes on",
+      () => /^7m\b/.test(compact(cardOf("ticking"), "elapsed")),
+      "the live session's time so far reads 7m once the clock is 50 seconds on",
     );
     expect(uiFetchLog.length, "the time moved with no read").toBe(reads);
   });
@@ -780,11 +785,16 @@ describe("a live session's card updates as its reports arrive, without a reload"
     await expand(cardOf("stays-open"));
     expect(detailOf(cardOf("stays-open"))).not.toBeNull();
 
-    board.agents = [agent("stays-open", { lastSeen: T0 - 1_000, message: "still going" })];
+    // Storyboard F27: a card with a session says when its agent was last
+    // heard beside the name, where the message stood before.
+    expect(squash(cardOf("stays-open").querySelector('[data-testid="agent-heard"]'))).toBe("heard just now");
+    board.agents = [agent("stays-open", { lastSeen: T0 - 30_000, message: "still going" })];
     await frame("agents");
 
     const card = cardOf("stays-open");
-    expect(squash(card.querySelector(".app-agent-msg")), "the agents were read again").toContain("still going");
+    expect(squash(card.querySelector('[data-testid="agent-heard"]')), "the agents were read again").toBe(
+      "heard 30s ago",
+    );
     expect(toggleOf(card).getAttribute("aria-expanded")).toBe("true");
     expect(detailOf(card)).not.toBeNull();
   });
@@ -819,8 +829,8 @@ describe("a live session's card updates as its reports arrive, without a reload"
     const card = cardOf("reused-id");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-reused-second");
     expect(compact(card, "role")).toBe("VERIFY");
-    expect(compact(card, "spend")).toBe("unknown");
-    expect(compact(card, "state")).toBe("unknown");
+    expect(compact(card, "spend")).toBe("spend unknown");
+    expect(compact(card, "state")).toBe("state unknown");
     expect(squash(card)).not.toContain("$1.84");
   });
 });

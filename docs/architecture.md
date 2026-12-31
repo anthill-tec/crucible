@@ -91,7 +91,7 @@ flowchart LR
 | `src/timeline.ts`, `src/timeline-sqlite.ts` | one read of a stretch of time, behind a data layer that no SQL crosses | `agent-sessions`, `interactions`, `session-cost`, `wave-budgets` | 1.1.0 | [the Timeline](research/DN-crucible-timeline.md) |
 | `src/analytics.ts` | velocity, burndown, forecast | the queue and the plans | shipped, corrected in 1.1.0 | [analytics](research/DN-crucible-analytics.md) |
 | the usage reader | the sessions no dispatcher starts, an orchestrator's above all; bound to one session's id | the session commands, a harness's own usage | **proposed** | the dispatcher's contract §2 |
-| the event record | one entry and one record behind every view | | **proposed**, 1.2.0 | [the event layer](research/DN-crucible-event-layer.md) |
+| the event record | one entry and one record behind every view | | planned, 1.2.0: CR-CRU-351 to 356 | [the event layer](research/DN-crucible-event-layer.md) |
 
 `src/store.ts` holds the connection and every transaction. The modules above hold their own tables, shapes and SQL, and are called by it.
 
@@ -108,8 +108,9 @@ flowchart LR
 | What | State | Where |
 |---|---|---|
 | Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, approved | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
-| An instance read whole, a release followed to its evidence | CR-CRU-347, CR-CRU-348, 1.2.0 | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
-| Any role name, the topology as data, what passes between two agents | proposed for 1.2.0 | the event layer |
-| Build and design time, a CR's class, named numbers, quality by model | asked for by Model B; no CR, no release | |
+| A board read whole, a release followed to its evidence; which boards there are is Genesis's to know | CR-CRU-347, CR-CRU-348, 1.2.0; [the design](design/crucible-monitoring.html) approved | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
+| One record of events; any role name, the topology as data, what passes between two agents | CR-CRU-351 to 356, 1.2.0, approved for planning | [the event layer](research/DN-crucible-event-layer.md) |
+| How long a CR took to design and to build; a project's own measurements | CR-CRU-349, CR-CRU-350, 1.2.0, approved | [349](changes/CR-CRU-349-the-indices-say-how-long-a-cr-took-to-design-and-to-build.md), [350](changes/CR-CRU-350-a-project-keeps-its-own-measurements-on-the-board.md) |
+| A CR's class in the store, quality by model and effort | put off until there is evidence | |
 
 **This part is kept with the code:** a CR that changes an interface here, or adds a module, changes this section in the same CR.

@@ -97,6 +97,14 @@ function table(page: Page): Locator {
   return page.getByTestId("roadmap-table");
 }
 
+// A read that lands draws the table anew, and a node taken hold of before then
+// is off the page: it still holds its rows, and measures nothing. So every
+// measuring of the table below finds it on the page in the one evaluation that
+// measures it, and is asked again until it holds.
+const TABLE = '[data-testid="roadmap-table"]';
+const SETTLED = 10_000;
+const NO_TABLE = "the page draws no roadmap table";
+
 Step("the roadmap table shows its ACs, goal and repairs columns", async ({ page }) => {
   await expect(table(page)).toBeVisible();
   await expect(page.getByTestId("roadmap-row")).toHaveCount(CRS.length);
@@ -113,10 +121,12 @@ Step("the roadmap table shows its ACs, goal and repairs columns", async ({ page 
 /**
  * The table's box: the table, a box inside it holding its head and every row,
  * or a box around it holding nothing else of the Roadmap. It is marked
- * `data-e2e-table-box` so the steps can reach it; null when no box scrolls.
+ * `data-e2e-table-box` so the steps can reach it; null when the page draws no table.
  */
-async function markTableBox(page: Page): Promise<{ marked: boolean; scrollWidth: number; clientWidth: number }> {
-  return table(page).evaluate((tableEl) => {
+async function markTableBox(page: Page): Promise<{ marked: boolean; scrollWidth: number; clientWidth: number } | null> {
+  return page.evaluate((selector) => {
+    const tableEl = document.querySelector(selector);
+    if (tableEl === null) return null;
     const parts = [
       tableEl.querySelector('[data-testid="roadmap-table-head"]'),
       ...Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')),
@@ -138,7 +148,7 @@ async function markTableBox(page: Page): Promise<{ marked: boolean; scrollWidth:
       }
     }
     return { marked: false, scrollWidth: tableEl.scrollWidth, clientWidth: tableEl.clientWidth };
-  });
+  }, TABLE);
 }
 
 function tableBox(page: Page): Locator {
@@ -166,12 +176,26 @@ async function resetBox(page: Page): Promise<void> {
 }
 
 Step("the roadmap table is wider than its own box, which scrolls sideways", async ({ page }) => {
-  const box = await markTableBox(page);
-  expect(box.marked, "the table, or the box that holds only it, scrolls sideways").toBe(true);
-  expect(box.scrollWidth, "the table runs wider than its box").toBeGreaterThan(box.clientWidth + 1);
-  // Nothing around the box takes the overflow: the Roadmap's pane does not scroll sideways.
-  const pane = await page.getByTestId("pane-scroll").evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
-  expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth + 1);
+  const read = async () => {
+    const box = await markTableBox(page);
+    if (box === null) return [NO_TABLE];
+    const out: string[] = [];
+    if (!box.marked) out.push("neither the table nor the box that holds only it scrolls sideways");
+    if (box.scrollWidth <= box.clientWidth + 1) out.push(`the table runs ${box.scrollWidth}px in its ${box.clientWidth}px box, no wider`);
+    // Nothing around the box takes the overflow: the Roadmap's pane does not scroll sideways.
+    const pane = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="pane-scroll"]');
+      return el === null ? null : { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+    });
+    if (pane === null) out.push("the page draws no Roadmap pane");
+    else if (pane.scrollWidth > pane.clientWidth + 1) out.push(`the Roadmap's pane runs ${pane.scrollWidth}px in ${pane.clientWidth}px`);
+    // The box the steps below reach is still the one on the page.
+    if (box.marked && (await tableBox(page).count()) !== 1) out.push("the box marked is off the page");
+    return out;
+  };
+  await expect
+    .poll(read, { timeout: SETTLED, message: "the table is wider than its own box, which scrolls sideways, and the pane does not" })
+    .toEqual([]);
 });
 
 Step("a touch drag scrolls the roadmap table's box sideways", async ({ page }) => {
@@ -213,23 +237,29 @@ Step("the keyboard scrolls the roadmap table's box sideways", async ({ page }) =
 
 Step("nothing in the roadmap table needs scrolling", async ({ page }) => {
   await expect(table(page)).toBeVisible();
-  const boxes = await table(page).evaluate((tableEl) => {
-    const parts = [
-      tableEl.querySelector('[data-testid="roadmap-table-head"]'),
-      ...Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')),
-    ].filter((el): el is Element => el !== null);
-    const holders = [tableEl as HTMLElement, ...Array.from(tableEl.querySelectorAll<HTMLElement>("*"))].filter((el) =>
-      parts.every((part) => el.contains(part) && el !== part),
-    );
-    for (const row of tableEl.querySelectorAll<HTMLElement>('[data-testid="roadmap-row"]')) holders.push(row);
-    return holders.map((el) => ({
-      node: el.getAttribute("data-testid") ?? el.className,
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    }));
-  });
-  const overflowing = boxes.filter((b) => b.scrollWidth > b.clientWidth + 1);
-  expect(overflowing, `boxes of the table that overflow: ${JSON.stringify(overflowing)}`).toEqual([]);
+  const read = () =>
+    page.evaluate((selector) => {
+      const tableEl = document.querySelector(selector);
+      if (tableEl === null) return null;
+      const parts = [
+        tableEl.querySelector('[data-testid="roadmap-table-head"]'),
+        ...Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')),
+      ].filter((el): el is Element => el !== null);
+      const holders = [tableEl as HTMLElement, ...Array.from(tableEl.querySelectorAll<HTMLElement>("*"))].filter((el) =>
+        parts.every((part) => el.contains(part) && el !== part),
+      );
+      for (const row of tableEl.querySelectorAll<HTMLElement>('[data-testid="roadmap-row"]')) holders.push(row);
+      return holders
+        .map((el) => ({
+          node: el.getAttribute("data-testid") ?? el.className,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }))
+        .filter((b) => b.scrollWidth > b.clientWidth + 1);
+    }, TABLE);
+  await expect
+    .poll(async () => (await read()) ?? [NO_TABLE], { timeout: SETTLED, message: "boxes of the table that overflow" })
+    .toEqual([]);
 });
 
 /** The columns that start at one place in the head and in every row. */
@@ -240,82 +270,94 @@ Step(
   async ({ page }) => {
     await expect(table(page)).toBeVisible();
     await expect(page.getByTestId("roadmap-row")).toHaveCount(CRS.length);
-    const drawn = await table(page).evaluate((tableEl, columns) => {
-      const origin = tableEl.getBoundingClientRect().left;
-      const startsOf = (line: Element) =>
-        Object.fromEntries(
-          columns.map((column) => {
-            const cell = line.querySelector(`[data-column="${column}"]`);
-            return [column, cell === null ? null : cell.getBoundingClientRect().left - origin];
-          }),
-        ) as Record<string, number | null>;
-      const head = tableEl.querySelector('[data-testid="roadmap-table-head"]');
-      return {
-        head: head === null ? null : startsOf(head),
-        rows: Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')).map((row) => ({
-          cr: row.getAttribute("data-cr") ?? "",
-          starts: startsOf(row),
-          deps: row.querySelectorAll('[data-testid="roadmap-depends-chip"]').length,
-          track: (row.querySelector('[data-column="track"]')?.textContent ?? "").trim(),
-          cycles: row.querySelector('[data-testid="roadmap-drill-source"]') !== null,
-          goal: (row.querySelector('[data-column="goal"]')?.textContent ?? "").trim().length,
-          repairs: row.querySelectorAll('[data-testid="roadmap-repair"]').length,
-          lifecycle: row.getAttribute("data-lifecycle"),
-        })),
-      };
-    }, ALIGNED);
+    await expect(async () => {
+      const read = await page.evaluate(({ selector, columns }) => {
+        const tableEl = document.querySelector(selector);
+        if (tableEl === null) return null;
+        const origin = tableEl.getBoundingClientRect().left;
+        const startsOf = (line: Element) =>
+          Object.fromEntries(
+            columns.map((column) => {
+              const cell = line.querySelector(`[data-column="${column}"]`);
+              return [column, cell === null ? null : cell.getBoundingClientRect().left - origin];
+            }),
+          ) as Record<string, number | null>;
+        const head = tableEl.querySelector('[data-testid="roadmap-table-head"]');
+        return {
+          head: head === null ? null : startsOf(head),
+          rows: Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')).map((row) => ({
+            cr: row.getAttribute("data-cr") ?? "",
+            starts: startsOf(row),
+            deps: row.querySelectorAll('[data-testid="roadmap-depends-chip"]').length,
+            track: (row.querySelector('[data-column="track"]')?.textContent ?? "").trim(),
+            cycles: row.querySelector('[data-testid="roadmap-drill-source"]') !== null,
+            goal: (row.querySelector('[data-column="goal"]')?.textContent ?? "").trim().length,
+            repairs: row.querySelectorAll('[data-testid="roadmap-repair"]').length,
+            lifecycle: row.getAttribute("data-lifecycle"),
+          })),
+        };
+      }, { selector: TABLE, columns: ALIGNED });
+      if (read === null) throw new Error(NO_TABLE);
+      const drawn = read;
 
-    // The rows carry their variety: a dependency, a track, a cycles link, a
-    // long goal, two repairs and a voided CR.
-    const row = (cr: string) => drawn.rows.find((r) => r.cr === cr)!;
-    expect(drawn.rows.map((r) => r.cr)).toEqual(CRS);
-    expect(row(DEPENDENT).deps).toBe(1);
-    expect(drawn.rows.map((r) => r.track)).toEqual(TRACKS.flatMap((lane) => lane.crs.map(() => lane.track)));
-    expect(drawn.rows.filter((r) => r.cycles).map((r) => r.cr)).toEqual(OPEN.map((o) => o.cr));
-    expect(row(CRS[0]!).goal).toBe(LONG_GOAL.length);
-    expect(row(CRS[2]!).repairs).toBe(2);
-    expect(row(VOIDED).lifecycle).toBe("VOID");
+      // The rows carry their variety: a dependency, a track, a cycles link, a
+      // long goal, two repairs and a voided CR.
+      const row = (cr: string) => drawn.rows.find((r) => r.cr === cr)!;
+      expect(drawn.rows.map((r) => r.cr)).toEqual(CRS);
+      expect(row(DEPENDENT).deps).toBe(1);
+      expect(drawn.rows.map((r) => r.track)).toEqual(TRACKS.flatMap((lane) => lane.crs.map(() => lane.track)));
+      expect(drawn.rows.filter((r) => r.cycles).map((r) => r.cr)).toEqual(OPEN.map((o) => o.cr));
+      expect(row(CRS[0]!).goal).toBe(LONG_GOAL.length);
+      expect(row(CRS[2]!).repairs).toBe(2);
+      expect(row(VOIDED).lifecycle).toBe("VOID");
 
-    expect(drawn.head, "the table draws its head").not.toBeNull();
-    const misplaced: string[] = [];
-    for (const column of ALIGNED) {
-      const at = drawn.head![column];
-      expect(at, `the head draws its ${column} column`).not.toBeNull();
-      for (const r of drawn.rows) {
-        const start = r.starts[column];
-        if (start === null || start === undefined) {
-          misplaced.push(`${r.cr} draws no ${column} cell`);
-        } else if (Math.abs(start - at!) > 2) {
-          misplaced.push(`${r.cr}'s ${column} starts at ${start.toFixed(1)}, the head's at ${at!.toFixed(1)}`);
+      expect(drawn.head, "the table draws its head").not.toBeNull();
+      const misplaced: string[] = [];
+      for (const column of ALIGNED) {
+        const at = drawn.head![column];
+        expect(at, `the head draws its ${column} column`).not.toBeNull();
+        for (const r of drawn.rows) {
+          const start = r.starts[column];
+          if (start === null || start === undefined) {
+            misplaced.push(`${r.cr} draws no ${column} cell`);
+          } else if (Math.abs(start - at!) > 2) {
+            misplaced.push(`${r.cr}'s ${column} starts at ${start.toFixed(1)}, the head's at ${at!.toFixed(1)}`);
+          }
         }
       }
-    }
-    expect(misplaced, "every row's columns start where the head's do").toEqual([]);
+      expect(misplaced, "every row's columns start where the head's do").toEqual([]);
+    }).toPass({ timeout: SETTLED });
   },
 );
 
 Step("each roadmap row's status stays in sight beside its long goal", async ({ page }) => {
-  const seen = await table(page).evaluate((tableEl) => {
-    const box = tableEl.getBoundingClientRect();
-    return Array.from(tableEl.querySelectorAll<HTMLElement>('[data-testid="roadmap-row"]')).map((row) => {
-      const badge = row.querySelector('[data-testid="roadmap-status-badge"]');
-      const goal = row.querySelector('[data-column="goal"]');
-      const b = badge?.getBoundingClientRect();
-      return {
-        cr: row.getAttribute("data-cr"),
-        badge: b === undefined ? null : { left: b.left, right: b.right, width: b.width },
-        goal: (goal?.textContent ?? "").trim().length,
-        box: { left: box.left, right: Math.min(box.right, window.innerWidth) },
-      };
-    });
-  });
-  expect(seen.map((s) => s.cr)).toEqual(CRS);
-  // The long goals are there in full.
-  expect(seen.find((s) => s.cr === CRS[0])!.goal).toBe(LONG_GOAL.length);
-  for (const row of seen) {
-    expect(row.badge, `${row.cr} draws its status`).not.toBeNull();
-    expect(row.badge!.width, `${row.cr}'s status has a width`).toBeGreaterThan(0);
-    expect(row.badge!.left, `${row.cr}'s status starts inside the table`).toBeGreaterThanOrEqual(row.box.left - 1);
-    expect(row.badge!.right, `${row.cr}'s status ends inside the table, in sight`).toBeLessThanOrEqual(row.box.right + 1);
-  }
+  await expect(async () => {
+    const read = await page.evaluate((selector) => {
+      const tableEl = document.querySelector(selector);
+      if (tableEl === null) return null;
+      const box = tableEl.getBoundingClientRect();
+      return Array.from(tableEl.querySelectorAll<HTMLElement>('[data-testid="roadmap-row"]')).map((row) => {
+        const badge = row.querySelector('[data-testid="roadmap-status-badge"]');
+        const goal = row.querySelector('[data-column="goal"]');
+        const b = badge?.getBoundingClientRect();
+        return {
+          cr: row.getAttribute("data-cr"),
+          badge: b === undefined ? null : { left: b.left, right: b.right, width: b.width },
+          goal: (goal?.textContent ?? "").trim().length,
+          box: { left: box.left, right: Math.min(box.right, window.innerWidth) },
+        };
+      });
+    }, TABLE);
+    if (read === null) throw new Error(NO_TABLE);
+    const seen = read;
+    expect(seen.map((s) => s.cr)).toEqual(CRS);
+    // The long goals are there in full.
+    expect(seen.find((s) => s.cr === CRS[0])!.goal).toBe(LONG_GOAL.length);
+    for (const row of seen) {
+      expect(row.badge, `${row.cr} draws its status`).not.toBeNull();
+      expect(row.badge!.width, `${row.cr}'s status has a width`).toBeGreaterThan(0);
+      expect(row.badge!.left, `${row.cr}'s status starts inside the table`).toBeGreaterThanOrEqual(row.box.left - 1);
+      expect(row.badge!.right, `${row.cr}'s status ends inside the table, in sight`).toBeLessThanOrEqual(row.box.right + 1);
+    }
+  }).toPass({ timeout: SETTLED });
 });

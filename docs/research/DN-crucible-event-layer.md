@@ -1,7 +1,7 @@
 # DN — the event layer: one entry, one record, every view
 
-**Status:** PROPOSED 2026-12-28. The user approved these parts the same day: the three swarm topologies, the dispatcher within each harness, and waits recorded with what they wait for. The rest, the event form of §4 to §7 and
-the work of §11, waits for approval before any CR is filed from it.
+**Status:** APPROVED for planning, 2026-12-29: whole, in 1.2.0, with today's limits on what is kept (the user, by Genesis's register Q10 and Q11, #3523); the technical rulings are Genesis's (#3511). Filed as CR-CRU-351 to 356. Each step still has its gap analysis
+and its approval before it is built. Proposed 2026-12-28; the three swarm topologies and waits by what they wait for were approved that day.
 **Origin:** the user, 2026-12-28, on storyboard F28: it was meant as the architecture of a new event layer, with the Timeline as its view, and the
 dispatcher as a proxy that reports on behalf of all agents.
 **Amends:** DN-crucible-agent-activity §2 principle 3 and §5. The dispatcher reports everything its agents do, their runs included, and all reports take one
@@ -71,8 +71,9 @@ and runs, and a message sent twice was counted once. But:
 - **The source names its sessions.** The dispatcher gives a session its id before the start is sent, so that a run or a state never waits for the board's reply.
 - **Late and out of order is normal.** Events are placed by `at`. One that reaches the board before its session's start is kept, and joined when the start comes.
 - **A role is any word.** Its lane stands where the project's topology puts it; with none sent, or for a role not in it, in the order roles began work.
-- **A kind the board doesn't know** is kept and counted, and no view claims to understand it.
-- **A bad event is refused with its reason,** and refuses its whole list, so that nothing is half told.
+- **A kind the board doesn't support is refused,** with a clear reason, and nothing unvalidated is stored (Genesis, 2026-12-29).
+- **A list is taken whole or not at all,** and each error names its place in the list.
+- **Two times and one number:** when it happened, for the views; when it arrived; and the board's own commit number, which never goes back and is what a reader resumes by.
 
 ## 5 The kinds
 
@@ -161,6 +162,18 @@ worked on it; a comparison needs matched work and one fixed reviewer.
 
 Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, that makes 66.
 
+### Ruled by Genesis for the user, 2026-12-29 (Sandesh #3511)
+
+Beside what §4 says now: the clients' commands keep their form; no event is made up for older records; one authoritative write, and every view is proven to read the same before and after; SQLite stays, measured for writes, delay and contention at the
+load of §8; any role name may come after step 1, once every path takes it; no change index of its own, and no replay.
+
+**Resending is safe only with an id the caller gives,** so a part of step 6 goes with steps 1 to 3: an optional id for a report, the time it happened, and a session's id, on the session commands and on `auto-ingest`.
+
+**Reading what changed** (the user: as it is now, not every change). Each object carries the number of its last commit. A cursor names its board and a number. It can't be used once a removal it should tell of has been cleared, after a backup was restored, or on
+another board: the answer then says why, gives no changes, and gives the number to begin from. A reader takes that number first, reads the overview, and then asks from the number.
+
+**The cut is decided** (the user, 2026-12-29): all six steps in 1.2.0, and with them cases 7 and 8 of the contract.
+
 ## 12 To be settled with others
 
 - **Model B:** the contract, sent by the user's word on 2026-12-29 and reviewed the same day (#3434).
@@ -186,4 +199,4 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
 
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
 
-**To weigh here, asked for by Genesis (2026-12-29, Sandesh #3378):** a reader that stops and resumes gets every change once, from a cursor that outlives a restart and an upgrade of the board. If one entry is one record, such a feed may come with it for little. It is not a CR yet; the draft is worked out once this note is approved.
+**To weigh here, asked for by Genesis (2026-12-29, Sandesh #3378):** a reader that stops and resumes gets every change once, from a cursor that outlives a restart and an upgrade of the board. If one entry is one record, such a feed may come with it for little. It is not a CR yet; the draft is worked out once this note is approved. **Decided by the user the same day:** it comes with this record, not before it, and gives what changed as it is now, not every change.

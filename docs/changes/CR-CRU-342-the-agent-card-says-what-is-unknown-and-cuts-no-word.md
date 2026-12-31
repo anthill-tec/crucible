@@ -1,6 +1,6 @@
 # CR-CRU-342 — the agent card says what is unknown, and cuts no word
 
-**Status:** APPROVED 2026-12-29 (the user) · filed 2026-12-28 from his reading of the board · gap analysis 2026-12-29
+**Status:** COMPLETED 2026-12-30 · approved by the user 2026-12-29, filed 2026-12-28 from his reading of the board · 5 of 5 criteria met; the review's three faults mended in a fix cycle, and a fourth found beside them (a page whose clock runs ahead of the board's). Left as they are: the Indices cards' plain *unknown* (the user), and three small remarks of the second review (`thresholdAsks` asks twice at each move between projects, each threshold waits on its own while the board is down, an id of over 47 letters with no hyphen breaks within a word)
 **Type:** fix
 **Depends on:** CR-CRU-326
 **Release:** 1.1.0, wave 13
