@@ -26,12 +26,17 @@ whichever module of the client makes a read, the board answers it. It answers:
 Every request is recorded with the `timeout` it was made with.
 
 A session's `lastSeen` is worked out when the read is answered, from the
-real clock less the silence it was given, so the silence a client measures
-is the one scripted, give or take the time the call takes.
+board's clock less the silence it was given, so the silence a client measures
+is the one scripted, give or take the time the call takes. The board's clock
+is the real one unless it is given its own (`clock=`); every answer carries
+the board's time in its `Date` header, in whole seconds, as the real board's
+do, unless it is made a board that gives no time (`dated=False`).
 """
 
 import contextlib
 import copy
+import email.message
+import email.utils
 import io
 import json
 import os
@@ -105,11 +110,27 @@ def a_session(*, silent_s=0.0, status="open", role="RED", actor=None,
 
 
 class _Answer:
-    """A response double: what `http_request` reads of `urlopen`'s answer."""
+    """A response double: what `http_request` reads of `urlopen`'s answer,
+    its headers as `http.client.HTTPResponse` gives them (`headers`,
+    `getheader`, `getheaders`, `info`), the board's time in `Date` when
+    `date` (seconds) is given."""
 
-    def __init__(self, status, body):
+    def __init__(self, status, body, date=None):
         self.status = status
         self._body = body
+        self.headers = email.message.Message()
+        self.headers["Content-Type"] = "application/json"
+        if date is not None:
+            self.headers["Date"] = email.utils.formatdate(date, usegmt=True)
+
+    def getheader(self, name, default=None):
+        return self.headers.get(name, default)
+
+    def getheaders(self):
+        return list(self.headers.items())
+
+    def info(self):
+        return self.headers
 
     def read(self):
         return self._body
@@ -126,11 +147,15 @@ class _Answer:
 
 class ScriptedSessionBoard:
 
-    def __init__(self, session=None, read="ok", liveness=None, register="ok"):
+    def __init__(self, session=None, read="ok", liveness=None, register="ok", clock=None,
+                 dated=True):
         self.session = session
         self.read = read
         self.liveness = liveness
         self.register = register
+        #: The board's own clock, in seconds; the real one by default.
+        self.clock = clock or time.time
+        self.dated = dated
         self.requests = []
 
     # -- what was asked ---------------------------------------------------
@@ -175,7 +200,8 @@ class ScriptedSessionBoard:
                                      io.BytesIO(json.dumps(body).encode()))
 
     def _json(self, body, status=200):
-        return _Answer(status, json.dumps(body).encode())
+        return _Answer(status, json.dumps(body).encode(),
+                       self.clock() if self.dated else None)
 
     def _answer(self, method, route, query, payload, url):
         sessions_route = f"/api/v2/projects/{PROJECT_KEY}/sessions"
@@ -220,7 +246,7 @@ class ScriptedSessionBoard:
         if self.session is not None and (not asked or self.session["agentId"] in asked):
             session = copy.deepcopy(self.session)
             silent_ms = int(session.pop("_silent_s") * 1000)
-            session["lastSeen"] = now_ms() - silent_ms
+            session["lastSeen"] = int(self.clock() * 1000) - silent_ms
             sessions.append(session)
         return self._json({"ok": True, "sessions": sessions, "totalCount": len(sessions)})
 

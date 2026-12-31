@@ -31,7 +31,9 @@ Invocation:
 
 import shutil
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 from tests.client.fleet_client_table import project_dir_variable
 from tests.client.project_create_harness import CLIENT_SCRIPTS
@@ -49,6 +51,9 @@ from tests.client.session_report_board import (
 )
 
 REGISTER = ["register", "--agent", AGENT, "--role", "RED", "--cycle", "5"]
+
+#: The real clock, the board's own, kept before a test moves the client's.
+_REAL_TIME = time.time
 HALF = DEFAULT_LOST_AFTER_S / 2
 
 #: How far the silence a client measures may stand from the one scripted:
@@ -159,6 +164,72 @@ class ASilentSessionIsWarnedByTheNextAnswerTest(unittest.TestCase):
             with self.subTest(client=stack):
                 self.assert_warned_once(self.register(a_session(silent_s=silent), stack=stack),
                                         silent)
+
+    # -- the board's clock, never the client's -----------------------------
+    #
+    # Silence is counted on the board's clock: the time in its answer to the
+    # session read (the `Date` header, whole seconds) against `lastSeen`. A
+    # client clock an hour ahead or behind changes nothing; a board that
+    # gives no time gives no warning and no `silentFor`.
+
+    def run_skewed(self, argv, board, skew_s, stack="python"):
+        """`argv` driven with the client's clock `skew_s` off the board's."""
+        with mock.patch("time.time", side_effect=lambda: _REAL_TIME() + skew_s):
+            return self.run_on(argv, board, stack)
+
+    def silent_for(self, run):
+        caller = run.axi.get("caller")
+        self.assertIsInstance(caller, dict, run.where())
+        return caller.get("silentFor")
+
+    def test_a_client_clock_an_hour_ahead_never_warns_a_session_that_just_reported(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                board = ScriptedSessionBoard(session=a_session(silent_s=1), clock=_REAL_TIME)
+                self.assert_not_warned(self.run_skewed(REGISTER, board, 3600, stack))
+        home = self.run_skewed(["--agent", AGENT],
+                               ScriptedSessionBoard(session=a_session(silent_s=1),
+                                                    clock=_REAL_TIME), 3600)
+        self.assertIn(self.silent_for(home), (0, 1, 2), home.where())
+
+    def test_a_client_clock_an_hour_behind_still_warns_a_session_the_board_saw_go_quiet(self):
+        silent = int(HALF + 50)
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                board = ScriptedSessionBoard(session=a_session(silent_s=silent),
+                                             clock=_REAL_TIME)
+                self.assert_warned_once(self.run_skewed(REGISTER, board, -3600, stack), silent)
+        home = self.run_skewed(["--agent", AGENT],
+                               ScriptedSessionBoard(session=a_session(silent_s=silent),
+                                                    clock=_REAL_TIME), -3600)
+        self.assertTrue(silent - 1 <= (self.silent_for(home) or -1) <= silent + SLACK_S,
+                        home.where())
+
+    def test_a_board_that_gives_no_time_gives_no_warning_and_no_silent_for(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                board = ScriptedSessionBoard(session=a_session(silent_s=HALF + 100),
+                                             dated=False)
+                self.assert_not_warned(self.run_on(REGISTER, board, stack))
+        home = self.run_on(["--agent", AGENT],
+                           ScriptedSessionBoard(session=a_session(silent_s=HALF + 100),
+                                                dated=False))
+        self.assertEqual(home.code, 0, home.where())
+        self.assertIsNone(self.silent_for(home), home.where())
+        self.assertEqual(silence_warnings(home.axi), [], home.where())
+
+    def test_a_report_made_within_the_second_the_board_dates_its_answer_is_silent_for_naught(self):
+        # The header has whole seconds: `lastSeen` 900 ms after the second the
+        # board writes in `Date` is no silence at all, never one below 0.
+        second = float(int(_REAL_TIME()))
+        for skew in (0, 3600, -3600):
+            with self.subTest(client_clock_off_by_s=skew):
+                board = ScriptedSessionBoard(session=a_session(silent_s=-0.9),
+                                             clock=lambda: second)
+                home = self.run_skewed(["--agent", AGENT], board, skew)
+                self.assertEqual(home.code, 0, home.where())
+                self.assertEqual(self.silent_for(home), 0, home.where())
+                self.assertEqual(silence_warnings(home.axi), [], home.where())
 
     # -- the reads ---------------------------------------------------------
 
