@@ -57,7 +57,8 @@ def _lane_help(open_cr):
     """`laneHints.inFlight(openCr)`, transcribed."""
     return [
         f"close {open_cr}'s plan: cr-close --cr {open_cr} --commit <sha> --agent <agentId>",
-        f"or abort it: abort --cr {open_cr} --user-approved --agent <agentId>",
+        f"or abort it: abort --cr {open_cr} --user-approved --reason <reason> "
+        f"--cause <spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>",
         "run next to see what the board holds",
     ]
 
@@ -211,7 +212,8 @@ class PlanFileNamesTheCrHoldingTheLaneTest(unittest.TestCase):
             axi.get("help"),
             [f"close {OPEN_CR}'s plan: cr-close --cr {OPEN_CR} --commit <sha> "
              f"--agent test-agent",
-             f"or abort it: abort --cr {OPEN_CR} --user-approved --agent test-agent",
+             f"or abort it: abort --cr {OPEN_CR} --user-approved --reason <reason> "
+             f"--cause <spec-design|gap-analysis> --spec-ref <ref> --agent test-agent",
              "run next to see what the board holds"],
             f"the server's help[] arrives with the caller's agent filled in, "
             f"and a refusal gains no next step; got {axi!r}")
