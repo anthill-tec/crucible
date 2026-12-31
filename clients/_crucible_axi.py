@@ -605,7 +605,7 @@ def http_request(base_url, method, path, payload=None, timeout=None):
             seen[2] = SENT_LOST
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
-        failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
+        failure = {"ok": False, "error": _NEXT.plain_error(f"HTTP {e.code}: {detail}")}
         # A client-class status can carry a STRUCTURED answer, not merely a
         # sentence: the release route refuses a repair that matches no release
         # with the commits it holds (`heldCommits`), and a caller that
@@ -1544,7 +1544,6 @@ def truncate_field(value, full=False):
     ever made could reach it."""
     if full or not isinstance(value, str):
         return value
-    value = _NEXT.plain_error(value)  # the board's words, before any cut
     limit = resolve_limit("truncate_field_chars")
     if len(value) <= limit:
         return value
@@ -6010,7 +6009,10 @@ def server_failure_body(resp):
     try:
         parsed = json.loads(detail)
     except (ValueError, TypeError):
-        return None
+        # An answer reduced to its words (`plain_error`): its fields travel
+        # beside the error.
+        carried = {k: v for k, v in resp.items() if k not in ("ok", "error")}
+        return {"error": detail, **carried} if carried and error.startswith("HTTP ") else None
     return parsed if isinstance(parsed, dict) else None
 
 
