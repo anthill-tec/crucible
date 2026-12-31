@@ -3079,10 +3079,11 @@ export function timelineOtherProjects(messages, projectKey) {
 
 /**
  * The arrows as drawn over `view` `widthPx` wide, in order of time: links of
- * the same two lanes, kind and direction, taken in order of time, join from
- * a group's first while they stand less than `TIMELINE_JOIN_PX` after it.
- * One walk over the links; each group `{ kind, among, from, to, at, last,
- * links }`, `at` its first's time and `last` its last's.
+ * the same two lanes and kind, whichever way they point, taken in order of
+ * time, join from a group's first while they stand less than
+ * `TIMELINE_JOIN_PX` after it. One walk over the links; each group `{ kind,
+ * among, from, to, at, last, links }`, `from`, `to` and `at` its first's and
+ * `last` its last's time; `links` holds both directions in time order.
  */
 export function timelineJoinLinks(links, view, widthPx) {
   const msPerPx = (view.until - view.since) / Math.max(1, widthPx);
@@ -3091,7 +3092,8 @@ export function timelineJoinLinks(links, view, widthPx) {
   const open = new Map();
   const groups = [];
   for (const link of sorted) {
-    const key = `${link.kind}\u0000${link.from}\u0000${link.to}`;
+    const pair = link.from < link.to ? [link.from, link.to] : [link.to, link.from];
+    const key = JSON.stringify([link.kind, ...pair]);
     const held = open.get(key);
     if (held !== undefined && link.at - held.at < reach) {
       held.links.push(link);
