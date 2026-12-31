@@ -2355,17 +2355,21 @@ export function timelineSessionLost(session, orchestrators, lostAfterMs, now) {
 }
 
 /**
- * A scope's extent as it stands at `now`: as read; or, once the sessions
- * that made it reach now are all lost (the latest of them heard from
- * `lostAfterMs` ago), ending at the last of their signs of life and of the
- * other records.
+ * A scope's extent as it stands at `now`, as a read made then would give it:
+ * where sessions at work made it reach now, it reaches now still while one of
+ * them is at work, or while the other records reached the read's now too (a
+ * session the board never takes for lost, a cycle still open); once those
+ * sessions are all lost (the latest of them heard from `lostAfterMs` ago) and
+ * nothing else reaches now, it ends at the last of their signs of life and of
+ * the other records.
  */
 export function timelineExtentAt(extent, now) {
   const atWork = extent.atWork;
   if (atWork === undefined || !Number.isFinite(atWork.lastSeen) || !Number.isFinite(atWork.lostAfterMs)) {
     return { first: extent.first, last: extent.last };
   }
-  if (now - atWork.lastSeen < atWork.lostAfterMs) return { first: extent.first, last: extent.last };
+  const restReachesNow = Number.isFinite(atWork.restLast) && atWork.restLast >= extent.last;
+  if (restReachesNow || now - atWork.lastSeen < atWork.lostAfterMs) return { first: extent.first, last: Math.max(extent.last, now) };
   const rest = Number.isFinite(atWork.restLast) ? atWork.restLast : atWork.lastSeen;
   return { first: extent.first, last: Math.max(rest, atWork.lastSeen) };
 }

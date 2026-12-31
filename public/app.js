@@ -8717,9 +8717,10 @@
         changed = true;
       }
       for (const [query, extent] of store.extents) {
-        if (extent === null || typeof extent !== "object" || extent.atWork === undefined) continue;
+        if (extent === null || typeof extent !== "object" || extent.atWork === undefined || extent.atWork.lost === true) continue;
         if (now - extent.atWork.lastSeen < extent.atWork.lostAfterMs) continue;
-        store.extents.set(query, L.timelineExtentAt(extent, now));
+        // Its at-work facts are kept: what else of the scope reaches now runs on with it.
+        store.extents.set(query, { ...extent, atWork: { ...extent.atWork, lost: true } });
         changed = true;
       }
       return changed;
