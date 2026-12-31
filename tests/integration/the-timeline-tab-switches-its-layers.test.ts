@@ -82,17 +82,20 @@ function runKeyItems(): string[] {
 }
 
 describe("the Timeline's four switches", () => {
-  test("spend, runs, cycles and events stand in that order, each saying its name; spend, runs and cycles are on at first, events off", async () => {
+  test("spend, runs, cycles and events stand in that order, each saying its name; spend, runs and cycles are on at first, events off; the links' two follow them", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
 
     const drawn = switches();
-    expect(drawn.map((s) => s.getAttribute("data-switch")), "exactly the four, no switch for a link of any kind").toEqual(NAMES);
-    drawn.forEach((s, i) => expect(squash(s)).toContain(NAMES[i]!));
+    const all = [...NAMES, "agent links", "other projects"];
+    expect(drawn.map((s) => s.getAttribute("data-switch")), "the four, then agent links and other projects").toEqual(all);
+    drawn.forEach((s, i) => expect(squash(s)).toContain(all[i]!));
     expect(drawn.map((s) => s.getAttribute("aria-pressed")), "each says to a screen reader whether it is on").toEqual([
       "true",
       "true",
       "true",
       "false",
+      "false",
+      "true",
     ]);
   });
 
