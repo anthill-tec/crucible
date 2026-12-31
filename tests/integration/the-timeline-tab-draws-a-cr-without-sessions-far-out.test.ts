@@ -6,16 +6,17 @@
 // of some roles and only runs of others: the same, role by role. A shape
 // carries its states' sum in its card (a count for each state), not their
 // marks. Zoomed in to such a CR, its runs and cycles are drawn as close in
-// they always are. A lane stands only while something of it is on show, or an
-// open session of it is at work; none says *no session shown* with nothing in
-// it.
+// they always are. A lane stands only while something of it is on show, or a
+// session of it in the scope fitted, in view or not; lane words alone keep
+// none up. A lane that stands only for records without a session says *cost
+// unknown*, never *no session shown*.
 //
 // The release is tests/helpers/timeline-far-release.ts's, with CR-T (no
 // session at all) and CR-U (a coder's session, a reviewer's runs alone). The
 // page is the real one under happy-dom; the contract is
 // tests/helpers/timeline-tab-board.ts's header.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { unmountUi } from "../helpers/ui-mount";
+import { actThenSettle, unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
 import {
   NOW,
@@ -25,14 +26,20 @@ import {
   choose,
   chosenKind,
   crNames,
+  isDisabled,
   laneHolding,
+  laneLabel,
   mountTimeline,
   numberAttr,
+  squash,
+  stripPart,
   timelinePane,
+  view,
+  zoomButton,
   type QueueRow,
   type TimelineBoard,
 } from "../helpers/timeline-tab-board";
-import { HOUR, ORCH_LANE } from "../helpers/timeline-tab-records";
+import { HOUR, MINUTE, ORCH_LANE } from "../helpers/timeline-tab-records";
 import { LANE_MARKS } from "../helpers/timeline-tab-marks";
 import {
   FAR_QUEUE_WITH_RUNS_ONLY,
@@ -207,14 +214,40 @@ describe("zoomed in to a CR without sessions", () => {
     expect(cyclesDrawn([2501, 2502]), "each of its cycles").toEqual([2501, 2502]);
   });
 
-  test("only the lanes with something of theirs on show stand, with the orchestrator's open session; the planner's, with nothing of CR-T, stands not", async () => {
+  test("the lanes with something of theirs on show stand, with the orchestrator's open session; the planner's, with nothing of CR-T on show and no session in it, stands not", async () => {
     await openTheRelease();
     await choose("cr", "CR-T");
     expect(lanesDrawn(), "the orchestrator, at work throughout, and the two roles that ran for CR-T").toEqual(
       [ORCH_LANE, "role:CODER", "role:REVIEWER"].sort(),
     );
     for (const lane of lanesDrawn()) expect(heldOn(lane), `${lane} holds something on show`).toBeGreaterThan(0);
-    const empty = all("timeline-lane-label", timelinePane()).filter((l) => heldOn(l.getAttribute("data-lane") ?? "") === 0);
-    expect(empty.map((l) => l.getAttribute("data-lane")), "no label stands for a lane with nothing in it").toEqual([]);
+  });
+
+  test("a lane that stands only for runs, no session of it in CR-T, says cost unknown as a lane of unknown cost does, never no session shown", async () => {
+    await openTheRelease();
+    await choose("cr", "CR-T");
+    for (const lane of ["role:CODER", "role:REVIEWER"]) {
+      const said = squash(laneLabel(lane));
+      expect(said, `${lane}'s label`).not.toContain("no session shown");
+      expect(said, `${lane}'s label`).toContain("cost unknown");
+    }
+  });
+});
+
+describe("a lane with a session in the CR fitted stands however the view moves (already so)", () => {
+  test("from CR-P fitted, zoomed in to five minutes and scrolled along, the planner's, the coder's and the reviewer's lanes all stand throughout", async () => {
+    await openTheRelease();
+    await choose("cr", "CR-P");
+    const ofCrP = ["role:CODER", "role:PLANNER", "role:REVIEWER"];
+    const roleLanes = (): string[] => lanesDrawn().filter((l) => l.startsWith("role:"));
+    expect(roleLanes(), "fitted: the roles with a session in CR-P").toEqual(ofCrP);
+
+    for (let i = 0; i < 40 && !isDisabled(zoomButton("in")); i++) await actThenSettle(() => zoomButton("in").click());
+    expect(view().until - view().since, "five minutes").toBe(5 * MINUTE);
+    expect(roleLanes(), "at five minutes").toEqual(ofCrP);
+    for (let i = 0; i < 6; i++) {
+      await actThenSettle(() => stripPart("timeline-strip-on").click());
+      expect(roleLanes(), `scrolled along ${String(i + 1)} times`).toEqual(ofCrP);
+    }
   });
 });
