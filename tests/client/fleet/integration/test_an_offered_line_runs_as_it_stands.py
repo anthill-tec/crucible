@@ -206,18 +206,22 @@ class AnOfferedLineRunsAsItStandsTest(unittest.TestCase):
             argv = ["project-create", "--name", f"no-env {stack}", f"--token=no-env-{stack}",
                     "--agent", NEWCOMER, "--project-dir", ctx["dir"]]
             code, created = walk.call(ctx, argv)[:2]
+            # Whether the first call wrote a `.env`, read before the offered
+            # line runs and writes it.
+            written_first = (Path(ctx["dir"]) / ".env").exists()
             ran = None
             again = [c for c in self.lines_naming(walk, created, "project-create")
                      if "--write-env" in c.words]
             if again:
                 ran = self.run_as_printed(walk, ctx, again[0], NEWCOMER)
-            return ctx, argv, code, created, again, ran
+            return ctx, argv, code, created, again, ran, written_first
 
-        for stack, (ctx, argv, code, created, again, ran) in self.each_client(job).items():
+        for stack, (ctx, argv, code, created, again, ran,
+                    written_first) in self.each_client(job).items():
             with self.subTest(client=stack):
                 where = self.where(stack, argv, code, created)
                 self.assertIs(created.get("ok"), True, where)
-                self.assertFalse((Path(ctx["dir"]) / ".env").exists(), where)
+                self.assertFalse(written_first, f"no .env after the first call: {where}")
                 verbs = [c.verb for c in named_commands(help_lines(created),
                                                         self.walks[stack].verbs)]
                 self.assertEqual(len(again), 1, f"the same call with --write-env: {where}")
@@ -228,8 +232,10 @@ class AnOfferedLineRunsAsItStandsTest(unittest.TestCase):
                 if "register" in verbs:
                     self.assertLess(verbs.index("project-create"), verbs.index("register"), where)
                 self.assert_ran(stack, ran)
+                env_file = Path(ctx["dir"]) / ".env"
+                self.assertTrue(env_file.exists(), f"a .env once the line ran: {where}")
                 self.assertIn(f"CRUCIBLE_PROJECT_KEY={created.get('projectKey')}",
-                              (Path(ctx["dir"]) / ".env").read_text(encoding="utf-8"))
+                              env_file.read_text(encoding="utf-8"))
 
     # -- S2: every option the verb needs ------------------------------------------
 
