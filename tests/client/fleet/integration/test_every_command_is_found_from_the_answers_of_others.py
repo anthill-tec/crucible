@@ -45,6 +45,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from tests.client import client_fleet_envelope_census_helpers as census
 from tests.client.command_walk import (
@@ -52,8 +53,11 @@ from tests.client.command_walk import (
     COMMIT,
     CR,
     CYCLE_ACTIVE_STEPS,
+    FRESH,
     HOME_VERB,
     ORCHESTRATOR,
+    ORCHESTRATOR_PLACEHOLDER,
+    ORCHESTRATORS_COMMANDS,
     REFUSED_WHATEVER_DECLARED,
     RELEASE,
     RELEASE_TARGET,
@@ -63,11 +67,13 @@ from tests.client.command_walk import (
     added_verb_environment,
     client_verbs,
     error_text,
+    for_want_of_something,
     help_lines,
     missing_required,
     named_commands,
     probe_words,
     refused,
+    refused_as_what_a_scratch_project_cannot_have,
     repeats_the_call,
     server_addresses,
     unfilled_held,
@@ -201,6 +207,20 @@ TODAY_HELP_LINES = {
 ENVELOPE_KEYS = ("verb", "ok", "tier", "events", "context", "warnings")
 
 
+_UNDECLARED = re.compile(r"no (\w+) target is declared")
+
+
+def _agent_of(words):
+    """The value a command's words give `--agent`, or None."""
+    words = list(words)
+    for i, word in enumerate(words):
+        if word == "--agent" and i + 1 < len(words):
+            return words[i + 1]
+        if word.startswith("--agent="):
+            return word.split("=", 1)[1]
+    return None
+
+
 def _probe_all(prober, proxy_url):
     """Every probe of one client: the address probes, then the busy ones."""
     runs: dict[tuple, tuple] = dict(zip(CYCLE_REFUSED_RUNS, cycle_refused_runs(prober.stack),
@@ -245,7 +265,7 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
             script = cls.fleet.script(stack)
             verbs = client_verbs(stack, script)
             cls.walks[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin,
-                                          stood_in=STOOD_IN[stack])
+                                          stood_in=STOOD_IN[stack], every_line=True)
             cls.probers[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin)
         script = cls.fleet.script(ADDED_ON)
         cls.added = ClientWalk(ADDED_ON, script,
@@ -347,6 +367,86 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         message = unreached_message(self.added)
         self.assertTrue(message.startswith(f"{ADDED_ON}: "), message)
         self.assertIn(ADDED_VERB, message)
+
+    # -- a line runs as it stands -------------------------------------------
+
+    def test_no_line_an_answer_names_is_refused_as_printed_for_want_of_something(self):
+        # The walk puts a value for each `<…>` and the project's folder, and
+        # nothing else, in the lines it follows and in every other line of
+        # every shape the answers named (run once each, `tried`). A line the
+        # parser refuses, or the client or the board refuses for want of an
+        # option or a value the line could have named, fails; a refusal for
+        # what the state holds (no such run, a CR not filed) is the state's.
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                tried = [a for a in walk.answers if a.tried]
+                self.assertGreater(len(tried), 0, f"{stack}: no other line was tried")
+                wrong = [a.where() for a in walk.answers
+                         if a.called and not a.stood_in and (
+                             for_want_of_something(a) or a.exit is None)
+                         and not refused_as_what_a_scratch_project_cannot_have(
+                             a, walk.stood_in)]
+                self.assertEqual(wrong, [], f"{len(wrong)} line(s) refused as printed for "
+                                 f"want of an option or a value:\n" + "\n".join(wrong))
+
+    def test_a_fresh_projects_home_view_brings_it_onto_the_board_and_registers_its_agent(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                fresh = [a for a in walk.answers if a.state == FRESH]
+                home = [a for a in fresh if not a.called]
+                self.assertEqual(len(home), 1, stack)
+                self.assertIn("project-create", [c.verb for c in home[0].named],
+                              home[0].where())
+                created = [a for a in fresh if a.called[:1] == ("project-create",)
+                           and not a.tried]
+                self.assertTrue(created, f"{stack}: the walk never ran project-create")
+                self.assertIs(created[0].axi.get("ok"), True, created[0].where())
+                env = Path(walk.contexts[FRESH]["dir"]) / ".env"
+                self.assertTrue(env.is_file(), f"{stack}: the home view's line wrote no .env: "
+                                f"{created[0].where()}")
+                self.assertIn(f"CRUCIBLE_PROJECT_KEY={created[0].axi.get('projectKey')}",
+                              env.read_text(encoding="utf-8"))
+                registered = [a for a in fresh if a.called[:1] == ("register",)
+                              and a.axi.get("ok") is True]
+                self.assertTrue(registered, f"{stack}: no register succeeded from a fresh "
+                                f"project: {[a.where() for a in fresh]}")
+                self.assertEqual(registered[0].axi.get("context", {}).get("projectKey"),
+                                 created[0].axi.get("projectKey"), registered[0].where())
+
+    def test_an_orchestrators_command_offered_to_an_agent_names_the_orchestrator(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                verbs = self.walks[stack].verbs
+                wrong, seen = [], 0
+                for answer in self.answers(stack):
+                    caller = _agent_of(answer.argv)
+                    if caller is None or caller == ORCHESTRATOR:
+                        continue
+                    for command in answer.named:
+                        if command.verb not in ORCHESTRATORS_COMMANDS or \
+                                command.verb not in verbs or "--help" in command.words:
+                            continue
+                        seen += 1
+                        agent = _agent_of(command.words)
+                        says = "orchestrator" in command.line.partition(" — ")[2].lower()
+                        if agent != ORCHESTRATOR_PLACEHOLDER or not says:
+                            wrong.append(f"`{command.line}` (--agent {agent!r}) to {caller}: "
+                                         f"{answer.where()}")
+                self.assertEqual(wrong, [], f"{len(wrong)} of {seen}:\n" + "\n".join(wrong))
+
+    def test_a_tier_is_offered_only_where_the_project_declares_its_target(self):
+        # The tiers the scratch projects declare no target for, by the
+        # refusals the walk met; no accepted answer but `scope`'s offers one.
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                undeclared = {m.group(1) for a in walk.answers if refused(a.axi)
+                              for m in [_UNDECLARED.search(error_text(a.axi))] if m}
+                wrong = [f"`{c.line}` in {a.where()}" for a in self.answers(stack)
+                         if a.axi.get("ok") is True and not a.stood_in
+                         and a.called[:1] != ("scope",)
+                         for c in a.named if c.verb in undeclared]
+                self.assertEqual(wrong, [], f"{stack}: undeclared {sorted(undeclared)}:\n"
+                                 + "\n".join(wrong))
 
     def test_every_command_an_answer_names_is_one_its_client_takes(self):
         for stack in CLIENT_SCRIPTS:
@@ -469,7 +569,10 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
             with self.subTest(client=stack):
                 again = []
                 for answer in self.answers(stack, busy=False):
-                    if answer.repair:
+                    if answer.repair or answer.tried:
+                        # A repair's or a tried line's placeholders are the
+                        # walk's guesses: the same template named back says
+                        # the guess was wrong, not that the client repeats.
                         continue
                     called = answer.called or (HOME_VERB,)
                     for command in answer.named:

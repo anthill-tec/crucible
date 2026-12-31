@@ -24,10 +24,14 @@ each client costs about one call per command plus one home view per state.
 - A help line names a command when its first word is one of the client's
   verbs (the text after ` — ` is prose), and so does a part of it in
   parentheses or backquotes that begins with a verb.
-- To follow a command the walk runs it as named, filling a placeholder
-  (`<id>`, `<agentId>`, ...) with what the state holds for its slot, and
-  adding what the verb requires and the line left out (a required option,
-  `--agent`, `--project-dir`): a caller reading `--help` would do the same.
+- To follow a command the walk runs it AS PRINTED (`as_printed`): it puts
+  a value for each placeholder (`<id>`, `<agentId>`, `<orchestrator>`, ...),
+  what the state holds for its slot, and the scratch project's folder
+  (`--project-dir`), and adds nothing else. A line refused as printed is
+  the line's own fault, never the walk's to mend.
+- After a state's walk, every other line its answers named, one of each
+  verb and set of options, is run once as printed too (`try_every_line`,
+  recorded as `tried`).
 - A refusal is an answer: what it names is followed like any other. A
   repair it names for its own verb is run after it (`MAX_REPAIRS`), and a
   verb still refused is tried again in each later state.
@@ -77,6 +81,18 @@ from tests.client.stand_in_dispatcher import write_junit
 #: The walk's caller in an orchestrator's states, and the agent in its own.
 ORCHESTRATOR = "walk-orchestrator"
 AGENT = "walk-red"
+
+#: What a line offered to a caller of another role names in place of the
+#: orchestrator's id, which that caller's answer cannot know.
+ORCHESTRATOR_PLACEHOLDER = "<orchestrator>"
+
+#: The commands that are the orchestrator's: offered to an agent of another
+#: role, a line names `--agent <orchestrator>` and says whose it is.
+ORCHESTRATORS_COMMANDS = frozenset({
+    "cycle-activate", "cycle-done", "cycle-add", "cycle-skip", "cr-close", "plan-file",
+    "plan-backfill", "cr-plan", "cr-depends", "cr-supersede", "cr-void",
+    "wave-sequence", "release-propose", "release-start", "release-remove",
+    "checkpoint", "stop", "abort", "milestone"})
 
 #: What the states are made of.
 CR = "WALK-1"
@@ -406,6 +422,12 @@ def assert_help_names_a_command_and_no_address(test, axi, verbs, context=""):
                      f"the error names no server address {context}")
 
 
+def _shape(words):
+    """`(verb, its options)` of a command's words: the lines of one shape
+    need the same options."""
+    return (words[0], frozenset(w.split("=", 1)[0] for w in words[1:] if w.startswith("--")))
+
+
 def repeats_the_call(command, called):
     """True when `command` names `called` (the words of the command just
     run, the verb first) again with the same arguments."""
@@ -438,6 +460,9 @@ class Answer:
     #: the walk's guess: the same template named back says the guess was
     #: wrong, not that the client repeats the call.
     repair: bool = False
+    #: The call was a line the walk did not follow, run once as printed
+    #: after the state's walk (`ClientWalk.try_every_line`).
+    tried: bool = False
 
     def where(self):
         shown = " ".join(self.called) if self.called else HOME
@@ -514,11 +539,21 @@ def _start_release(walk, ctx):
                "--agent", ORCHESTRATOR)
 
 
+def _forget_env(walk, ctx):
+    """The project's folder as a fresh project has it: its board declared,
+    no `.env`, so no project key."""
+    (Path(ctx["dir"]) / ".env").unlink()
+
+
 _PLAN_OPEN = (_register_orchestrator, _propose, _plan_cr, _file_plan)
 _CYCLE_ACTIVE = _PLAN_OPEN + (_activate,)
 _RUN_FILED = _CYCLE_ACTIVE + (_register_agent, _file_run)
 
+#: The state of a folder with no `.env`: the walk begins there.
+FRESH = "a fresh project, no .env"
+
 WALK_STATES = (
+    WalkState(FRESH, ORCHESTRATOR, (_forget_env,)),
     WalkState("nothing filed", ORCHESTRATOR, ()),
     WalkState("a release proposed", ORCHESTRATOR, (_register_orchestrator, _propose)),
     WalkState("a CR planned", ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr)),
@@ -698,7 +733,7 @@ class ClientWalk:
     `refused_setups`."""
 
     def __init__(self, stack, script, verbs, board, fake_bin, extra_env=None,
-                 states=WALK_STATES, stood_in=None):
+                 states=WALK_STATES, stood_in=None, every_line=False):
         self.stack = stack
         self.script = Path(script)
         self.verbs = verbs
@@ -711,6 +746,7 @@ class ClientWalk:
         self.pending = {}
         self.stood_in = dict(stood_in or {})
         self.stood_in_read = set()
+        self.every_line = every_line
         self.refused_setups = []
         self.contexts = {}
         self.scratch = Path(tempfile.mkdtemp(prefix=f"command-walk-{stack}-"))
@@ -774,7 +810,19 @@ class ClientWalk:
 
     # -- following a named command --------------------------------------------
 
-    def value_for(self, kind, action, ctx, identity):
+    def value_for(self, kind, action, ctx, identity, word=None):
+        if word == ORCHESTRATOR_PLACEHOLDER:
+            # An orchestrator's command offered to another caller: the
+            # orchestrator of the state is the walk's.
+            return ORCHESTRATOR
+        if action is not None and action.dest == "project_dir":
+            return ctx["dir"]
+        if action is not None and action.dest == "reports":
+            # A folder holding a report, as a runner that wrote one leaves it.
+            if "reports" not in ctx:
+                ctx["reports"] = str(write_junit(Path(ctx["dir"]) / "walk-reports",
+                                                 [("walk_passes", "pass")]))
+            return ctx["reports"]
         if kind == "agent":
             return identity
         if kind in ("active-cycle", "pending-cycle"):
@@ -803,11 +851,21 @@ class ClientWalk:
             return CYCLE_LABEL
         if action is not None and action.dest in ("crs",):
             return CR
+        if action is not None and action.dest == "token":
+            # One project per scratch folder: a token of its own.
+            return f"walk-token-{self.stack}-{Path(ctx['dir']).name}"
         return "walk"
 
-    def runnable(self, command, ctx, identity):
+    def as_printed(self, command, ctx, identity):
+        """The argv of `command` as it stands: a value for each `<…>` and
+        the scratch project's folder (`--project-dir`), nothing else added."""
+        return self.runnable(command, ctx, identity, complete=False)
+
+    def runnable(self, command, ctx, identity, complete=True):
         """The argv that follows `command`: its placeholders filled, what the
-        verb requires added, and `--agent` and `--project-dir` given."""
+        verb requires added, and `--agent` and `--project-dir` given; with
+        `complete` false, only the placeholders filled and `--project-dir`
+        given (`as_printed`)."""
         verb = command.verb
         subparser = self.verbs[verb]
         positionals = _positionals(subparser)
@@ -821,7 +879,7 @@ class ClientWalk:
                 action = _option(subparser, flag)
                 if eq:
                     argv.append(word if not _PLACEHOLDER.search(value) else
-                                f"{flag}={self.value_for(slot_kind(verb, flag), action, ctx, identity)}")
+                                f"{flag}={self.value_for(slot_kind(verb, flag), action, ctx, identity, value)}")
                 else:
                     argv.append(word)
                     if _takes_value(action) and i + 1 < len(words):
@@ -829,15 +887,19 @@ class ClientWalk:
                         if value in PLACEHOLDER_VALUES:
                             value = PLACEHOLDER_VALUES[value]
                         elif _PLACEHOLDER.search(value):
-                            value = self.value_for(slot_kind(verb, flag), action, ctx, identity)
+                            value = self.value_for(slot_kind(verb, flag), action, ctx, identity,
+                                                   value)
                         argv.append(value)
                         i += 1
             else:
                 action = positionals[p] if p < len(positionals) else None
-                argv.append(self.value_for(slot_kind(verb, action.dest), action, ctx, identity)
+                argv.append(self.value_for(slot_kind(verb, action.dest), action, ctx, identity,
+                                           word)
                             if _PLACEHOLDER.search(word) and action is not None else word)
                 p += 1
             i += 1
+        if not complete:
+            return self.with_project_dir(verb, argv, ctx)
         for action in positionals[p:]:
             if action.nargs in (None, 1, "+"):
                 argv.append(self.value_for(slot_kind(verb, action.dest), action, ctx, identity))
@@ -878,6 +940,7 @@ class ClientWalk:
 
     def walk_state(self, state):
         ctx = self.project(state.name)
+        self.contexts[state.name] = ctx
         for step in state.steps:
             step(self, ctx)
         home = self.read(state, state.identity, ctx, (), [])
@@ -892,12 +955,34 @@ class ClientWalk:
             tried.add(command.verb)
             answer = self.follow(state, ctx, command)
             frontier.extend(answer.named)
+        if self.every_line:
+            self.try_every_line(state, ctx)
+
+    def try_every_line(self, state, ctx):
+        """Run once, as printed, each line an answer of `state` named that
+        the walk did not run: one of each verb and set of options. Each is
+        recorded unfollowed (`Answer.tried`), after the state's walk, so
+        what it does to the project changes nothing the walk read."""
+        ran = {_shape(a.called) for a in self.answers
+               if a.state == state.name and a.called}
+        named = [c for a in self.answers if a.state == state.name and not a.stood_in
+                 for c in a.named]
+        for command in named:
+            shape = _shape(command.words)
+            if shape in ran or "--help" in command.words or "--format" in shape[1]:
+                # `--format` asks for another form than the envelope.
+                continue
+            ran.add(shape)
+            argv = self.as_printed(command, ctx, state.identity)
+            answer = self.read(state, state.identity, ctx, command.words, argv,
+                               followed=False)
+            answer.tried = True
 
     def follow(self, state, ctx, command):
         """Run `command` in `state`, and when it is refused, each repair its
         refusal names for the same verb, until one is not refused. Answers
         the last answer read. A verb never accepted stays `pending`."""
-        argv = self.runnable(command, ctx, state.identity)
+        argv = self.as_printed(command, ctx, state.identity)
         answer = self.read(state, state.identity, ctx, command.words, argv)
         # A repair says the call otherwise: it gives an option the call as
         # run did not. `then re-run `unit`` is the same call again, and
@@ -908,7 +993,7 @@ class ClientWalk:
         for repair in repairs[:MAX_REPAIRS]:
             if not refused(answer.axi):
                 break
-            argv = self.runnable(repair, ctx, state.identity)
+            argv = self.as_printed(repair, ctx, state.identity)
             answer = self.read(state, state.identity, ctx, repair.words, argv, repair=True)
         if refused(answer.axi) and command.verb in self.stood_in \
                 and command.verb not in self.stood_in_read:
@@ -980,6 +1065,37 @@ def unreached_message(walk):
             f"{', '.join(walk.unreached())}")
 
 
+_WANTED = re.compile(r"\b(required|requires|missing|supply)\b", re.I)
+_A_FLAG = re.compile(r"(?<![\w-])--[a-z][\w-]*")
+
+
+def warning_codes(axi):
+    return [str(w.get("code")) for w in axi.get("warnings") or [] if isinstance(w, dict)]
+
+
+def for_want_of_something(answer):
+    """True when `answer` refused its call for want of something the line
+    could have named: the parser's refusal (exit 2), the client's want of an
+    agent, or an `error` that says an option is required or missing."""
+    if answer.exit == 2:
+        return True
+    if not refused(answer.axi):
+        return False
+    if "agent-identity-required" in warning_codes(answer.axi):
+        return True
+    told = error_text(answer.axi)
+    return bool(_WANTED.search(told) and _A_FLAG.search(told))
+
+
+def refused_as_what_a_scratch_project_cannot_have(answer, stood_in):
+    """True when `answer` is the refusal its verb's stand-in names
+    (`STOOD_IN`): what a scratch project cannot have, with its reason."""
+    verb = answer.called[0] if answer.called else ""
+    stand_in = stood_in.get(verb)
+    return stand_in is not None and refused(answer.axi) and bool(
+        re.search(stand_in.refusal, error_text(answer.axi)))
+
+
 def walk_all(walks):
     """Run `walks` at once, one thread each; answers them."""
     with ThreadPoolExecutor(max_workers=max(1, len(walks))) as pool:
@@ -996,4 +1112,6 @@ __all__ = [
     "named_commands", "probe_words", "read_envelope", "refused", "repeats_the_call",
     "REFUSED_WHATEVER_DECLARED", "server_addresses", "STAND_IN_EVENT", "StandIn", "STOOD_IN",
     "slot_kind", "unfilled_held", "unknown_flags", "unreached_message", "walk_all",
+    "FRESH", "ORCHESTRATOR_PLACEHOLDER", "ORCHESTRATORS_COMMANDS", "for_want_of_something",
+    "refused_as_what_a_scratch_project_cannot_have", "warning_codes",
 ]
