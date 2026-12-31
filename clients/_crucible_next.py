@@ -423,7 +423,7 @@ def plain_error(error):
     error as it is."""
     if not isinstance(error, str) or not names_address(error):
         return error
-    match = re.match(r"^(HTTP \d+: )(\{.*\})\s*$", error, re.S)
+    match = re.match(r"^(.*?HTTP \d+: )(\{.*\})\s*$", error, re.S)
     if match:
         try:
             body = json.loads(match.group(2))
@@ -432,6 +432,21 @@ def plain_error(error):
         if isinstance(body, dict) and isinstance(body.get("error"), str):
             return match.group(1) + body["error"]
     return error
+
+
+_PLAIN_LINE_ERROR = re.compile(r" error=(.*)$", re.S)
+
+
+def plain_line(line, error=None):
+    """The plain line a client prints on stderr, its form as it was, its
+    `error=` the envelope's `error` (`error`), else the line's own reduced
+    to the board's words (`plain_error`): never the board's addresses or
+    its help."""
+    match = _PLAIN_LINE_ERROR.search(line)
+    if match is None:
+        return line
+    said = error if isinstance(error, str) and error else plain_error(match.group(1))
+    return line[:match.start(1)] + str(said)
 
 
 # ── Filling a command ───────────────────────────────────────────────────────

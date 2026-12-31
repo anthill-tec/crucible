@@ -605,7 +605,7 @@ def http_request(base_url, method, path, payload=None, timeout=None):
             seen[2] = SENT_LOST
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
-        failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
+        failure = {"ok": False, "error": _NEXT.plain_error(f"HTTP {e.code}: {detail}")}
         # A client-class status can carry a STRUCTURED answer, not merely a
         # sentence: the release route refuses a repair that matches no release
         # with the commits it holds (`heldCommits`), and a caller that
@@ -1143,7 +1143,7 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
         envelope = _toon().encode({"axi": axi}) + "\n"
     write_to_pipe("stdout", envelope)
     if legacy_line is not None:
-        write_to_pipe("stderr", legacy_line + "\n")
+        write_to_pipe("stderr", _NEXT.plain_line(legacy_line, axi.get("error")) + "\n")
 
 
 class _HomeAgent(argparse.Action):
