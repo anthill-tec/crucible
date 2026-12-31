@@ -52,6 +52,7 @@
 // orchestrator? }.
 import { describe, expect, test } from "bun:test";
 import { TIMELINE_JOIN_PX, timelineJoinLinks, timelineLinks, timelineOtherProjects } from "../../public/app-logic.mjs";
+import { NINE_HOURS_ARROWS, nineHoursOfMessages } from "../helpers/timeline-nine-hours.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -377,42 +378,21 @@ describe("arrows too close to tell apart join, within 14 px of the first", () =>
 
 // ── real numbers: nine hours with 105 message arrows ──────────────────────
 
-/** A fixed sequence of numbers in [0, 1), the same on every run. */
-function sequence(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return s / 2_147_483_648;
-  };
-}
-
-/**
- * Nine hours of a busy CR's messages, as this board's CR-CRU-342 had: our
- * orchestrator and three other projects, in bursts of quick exchanges (a few
- * seconds to a few minutes apart) with quiet spells between; 95 messages, ten
- * of them sent by us to two projects at once: 105 arrows.
- */
+/** The nine hours of tests/helpers/timeline-nine-hours.ts, from T, on this suite's parties. */
 function nineHours(): Message[] {
-  const next = sequence(342);
   const others = [genesis, modelB, parti];
-  const out: Message[] = [];
-  let at = T;
-  for (let i = 0; i < 95; i++) {
-    at += next() < 0.2 ? Math.floor(10 * MINUTE + next() * 20 * MINUTE) : Math.floor(2 * SECOND + next() * 90 * SECOND);
-    const other = others[Math.floor(next() * others.length)]!;
-    // The 5th, 14th, … 86th: ten messages we send to two projects at once.
-    if (i % 9 === 4) {
-      const second = others[(others.indexOf(other) + 1) % others.length]!;
-      out.push(message(i + 1, at, us(), [other("to"), second("to")]));
-    } else out.push(next() < 0.5 ? message(i + 1, at, us(), [other("to")]) : message(i + 1, at, other(), [us("to")]));
-  }
-  return out;
+  return nineHoursOfMessages().map((planned) => {
+    const other = others[planned.other]!;
+    if (planned.second !== undefined) return message(planned.id, T + planned.at, us(), [other("to"), others[planned.second]!("to")]);
+    return planned.ours ? message(planned.id, T + planned.at, us(), [other("to")]) : message(planned.id, T + planned.at, other(), [us("to")]);
+  });
 }
 
 describe("nine hours with 105 message arrows", () => {
   test("the records give 105 message arrows over nine hours", () => {
     const messages = nineHours();
     const links = timelineLinks({ sessions: [], messages }, OUR_KEY) as Link[];
+    expect(links).toHaveLength(NINE_HOURS_ARROWS);
     expect(links).toHaveLength(105);
     expect(messages.at(-1)!.at - T, "the last is sent within the nine hours, at 8.9 hours").toBeLessThanOrEqual(9 * HOUR);
     expect(messages.at(-1)!.at - T).toBeGreaterThan(8 * HOUR);
