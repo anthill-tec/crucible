@@ -618,7 +618,9 @@ def _board_needs(verb, subparser, given):
     flags, value = BOARD_NEEDS.get(verb, ((), None))
     if flags and not given.intersection(flags):
         needs.append((flags[0], value))
-    takes_agent = "--agent" in subparser._option_string_actions
+    # The home view takes its caller at the top level (`--agent <id>`), never
+    # as `status`'s.
+    takes_agent = "--agent" in subparser._option_string_actions and verb != "status"
     if takes_agent and "--agent" not in given and not (
             verb in _SESSION_COMMANDS and "--session" in given):
         needs.append(("--agent", "<agentId>"))
