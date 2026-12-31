@@ -26,7 +26,7 @@ the messages with other projects to be what is most worth looking at.
 - **Every link is an arrow that points at who received it.** Its colour and line say its kind: an agent started, solid; its report back to whoever
   started it, dashed; a message, dotted. A key names the kinds on show.
   - **One arrow for each party at the other end from this project,** so a message to two projects is two arrows. A message this project only had in copy is drawn too, and its card says so. Nothing is drawn between two other projects.
-  - **Arrows too close to tell apart,** between the same two lanes, of the same kind and direction, are one arrow with their number on it (user, 2026-12-31). Its card lists what they are, and a click zooms in until they part.
+  - **Arrows too close to tell apart,** between the same two lanes and of the same kind, are one arrow with their number on it (user, 2026-12-31). Where some went out and some came back, it has a head at each end, each with its own number (user, 2027-01-01, storyboard F45 *links as built*, B). Its card lists what they are, and a click zooms in until they part.
   - **A start is drawn only where a session names who started it,** and a report back only where the session ended with one. A dispatcher that reported no session of its own has its lane, its spend unknown.
 - **Other projects.** Each orchestrator of another project that wrote or was written to has a lane, named by its address. A message is an arrow to it, and
   its answer an arrow back. There may be several, each on its own lane.
