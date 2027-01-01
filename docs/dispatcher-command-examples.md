@@ -633,7 +633,7 @@ axi:
   events: []
   changed: true
   id: <event-id>
-  help[1]: "quota --provider <provider> --plan <plan> --window <window> --used-percent <percent> --resets-at <ms> --agent mainline — a provider plan's window, as read"
+  help[1]: "quota --provider <provider> --plan <plan> --window <window> --used-percent <percent> --resets-at <ms> --agent mainline — a provider plan's windows, as reported"
   context:
     projectKey: <project-key>
   warnings: []
