@@ -3263,3 +3263,194 @@ export function timelineLaneWordAt(sessions, scope, at, now, runs = []) {
   const word = timelineLaneWords(inScope, scope, now, runs).find((w) => at >= w.start && at <= w.end);
   return word?.word ?? null;
 }
+
+// ── The Timeline's address, its cards' facts, and its events' icons ────────
+
+/**
+ * The Timeline's address for what is on show: nothing with no view; while a
+ * scope is fitted, that scope alone; once the reader has moved from the fit,
+ * or with no scope, the stretch on show in whole milliseconds.
+ */
+export function timelineAddressOf({ view, scope, fitted }) {
+  if (view === null || view === undefined) return "";
+  const params = new URLSearchParams();
+  if (fitted && scope) {
+    if (scope.kind === "cr") params.set("cr", scope.cr);
+    else {
+      params.set("release", scope.release);
+      if (scope.kind === "wave") params.set("wave", scope.wave);
+    }
+  } else {
+    params.set("since", String(Math.round(view.since)));
+    params.set("until", String(Math.round(view.until)));
+  }
+  return `?${params.toString()}`;
+}
+
+/**
+ * What an address names: a scope the queue holds, a stretch (cut to the
+ * widest view within it, or widened to the narrowest around it), or null for
+ * none and for nonsense.
+ */
+export function timelineAddressRead(search, queue) {
+  const params = new URLSearchParams(typeof search === "string" ? search : "");
+  const rows = queue ?? [];
+  if (params.has("cr")) {
+    const cr = params.get("cr");
+    return cr !== "" && rows.some((r) => r.cr === cr) ? { scope: { kind: "cr", cr } } : null;
+  }
+  if (params.has("release")) {
+    const release = params.get("release");
+    if (release === "") return null;
+    if (params.has("wave")) {
+      const wave = params.get("wave");
+      return rows.some((r) => r.release === release && String(r.wave) === wave) ? { scope: { kind: "wave", release, wave } } : null;
+    }
+    return rows.some((r) => r.release === release) ? { scope: { kind: "release", release } } : null;
+  }
+  const since = params.get("since");
+  const until = params.get("until");
+  if (since === null || until === null || !/^\d+$/.test(since) || !/^\d+$/.test(until)) return null;
+  let a = Number(since);
+  let b = Number(until);
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a >= b) return null;
+  if (b - a > TIMELINE_MOST_MS) a = b - TIMELINE_MOST_MS;
+  else if (b - a < TIMELINE_LEAST_MS) {
+    a = Math.floor((a + b) / 2 - TIMELINE_LEAST_MS / 2);
+    b = a + TIMELINE_LEAST_MS;
+  }
+  return { view: { since: a, until: b } };
+}
+
+/** A party as a card names it: its address and its project. */
+function timelinePartyNamed(party) {
+  return { address: party.address, project: party.project };
+}
+
+/**
+ * A message's card: its subject whole, from whom, to whom and who had a copy,
+ * when, the message it answers (its subject where the page holds it, else
+ * null) and when it was first answered. Each unknown null.
+ */
+export function timelineMessageFacts(message, messages) {
+  const recipients = message.recipients ?? [];
+  let answers = null;
+  if (message.inReplyTo !== undefined && message.inReplyTo !== null) {
+    const asked = (messages ?? []).find((m) => m.store === message.store && m.id === message.inReplyTo);
+    answers = { subject: asked ? asked.subject : null };
+  }
+  return {
+    subject: message.subject,
+    from: timelinePartyNamed(message.from),
+    to: recipients.filter((r) => r.role !== "cc").map(timelinePartyNamed),
+    cc: recipients.filter((r) => r.role === "cc").map(timelinePartyNamed),
+    at: message.at,
+    answers,
+    answeredAt: Number.isFinite(message.answeredAt) ? message.answeredAt : null,
+  };
+}
+
+/**
+ * An arrow's card, one or joined: how many arrive at its `to` and at its
+ * `from`, the first's and the last's time, and every one in time order.
+ */
+export function timelineLinkFacts(group) {
+  const links = [...group.links].sort((a, b) => a.at - b.at);
+  return {
+    kind: group.kind,
+    from: group.from,
+    to: group.to,
+    toCount: links.filter((l) => l.to === group.to).length,
+    fromCount: links.filter((l) => l.to === group.from).length,
+    first: links[0]?.at ?? group.at,
+    last: links[links.length - 1]?.at ?? group.last,
+    items: links.map((l) => ({ at: l.at, from: l.from, to: l.to, subject: typeof l.subject === "string" ? l.subject : null })),
+  };
+}
+
+/**
+ * A start's card (who started whom, of what role, when) or a report's (who
+ * reported to whom, when, how its session ended, how long it ran, its cost).
+ */
+export function timelineHandoffFacts(link, sessions) {
+  const s = (sessions ?? []).find((x) => x.id === link.session);
+  if (link.kind === "start") {
+    return { kind: "start", who: link.from, whom: s?.agentId ?? null, role: s?.role ?? null, at: link.at };
+  }
+  const length = s !== undefined && Number.isFinite(s.endedAt) && Number.isFinite(s.startedAt) ? s.endedAt - s.startedAt : null;
+  return { kind: "report", who: s?.agentId ?? null, whom: link.to, at: link.at, ended: s?.status ?? null, lengthMs: length, cost: s?.cost ?? null };
+}
+
+/** A run's card: its suite, its tests in numbers, its length, whose, its cycle and CR. */
+export function timelineRunFacts(run) {
+  const total = Number.isFinite(run.total) ? run.total : null;
+  const failed = total !== null && Number.isFinite(run.failed) ? run.failed : null;
+  const suite = typeof run.tier === "string" && run.tier !== "" ? run.tier : run.kind;
+  return {
+    suite,
+    total,
+    passed: failed !== null ? total - failed : null,
+    failed,
+    lengthMs: Number.isFinite(run.durationMs) ? run.durationMs : null,
+    agentId: run.agentId,
+    cycleId: Number.isFinite(run.cycleId) ? run.cycleId : null,
+    cr: typeof run.cr === "string" && run.cr !== "" ? run.cr : null,
+    outcome: run.outcome,
+  };
+}
+
+/** A session's card: its role, id, model, start, end, how it ended, cost against its cap, runs and failures. */
+export function timelineSessionFacts(session, runs, _now) {
+  const own = (runs ?? []).filter((r) => r.session === session.id);
+  const running = session.status === "running";
+  return {
+    role: session.role,
+    agentId: session.agentId,
+    model: typeof session.model === "string" && session.model !== "" ? session.model : null,
+    startedAt: session.startedAt,
+    endedAt: !running && Number.isFinite(session.endedAt) ? session.endedAt : null,
+    ended: session.status,
+    cost: session.cost ?? null,
+    capUsd: Number.isFinite(session.cap?.costUsd) ? session.cap.costUsd : null,
+    runs: own.length,
+    failed: own.filter((r) => r.outcome === "failed").length,
+  };
+}
+
+/** The events' icons, the most pressing first. */
+export const TIMELINE_FLAG_RANK = ["gate-failed", "question", "ruling", "decision", "gate-passed", "note", "other"];
+
+/** An event's or a gate's icon: by the event's type whatever its case, a gate by its outcome. */
+export function timelineFlagIcon(flag) {
+  if (flag.kind === "gate") return flag.outcome === "failed" ? "gate-failed" : "gate-passed";
+  const type = String(flag.type ?? "").toLowerCase();
+  if (type === "ruling") return "ruling";
+  if (type === "question" || (type.endsWith("-asked") && type.length > "-asked".length)) return "question";
+  if (type === "decision" || type === "gate-decision") return "decision";
+  if (type === "note") return "note";
+  return "other";
+}
+
+/**
+ * One lane's flags as drawn over `view` `widthPx` wide, in time order: by the
+ * links' own rule, a flag joins the open group while it stands less than
+ * `TIMELINE_JOIN_PX` after the group's first, whatever its kind; each group
+ * `{ at, last, icon, flags }`, its icon the most pressing of its flags'.
+ */
+export function timelineJoinFlags(flags, view, widthPx) {
+  const reach = TIMELINE_JOIN_PX * ((view.until - view.since) / Math.max(1, widthPx));
+  const groups = [];
+  let open = null;
+  for (const flag of [...flags].sort((a, b) => a.at - b.at)) {
+    const icon = timelineFlagIcon(flag);
+    if (open !== null && flag.at - open.at < reach) {
+      open.flags.push(flag);
+      open.last = flag.at;
+      if (TIMELINE_FLAG_RANK.indexOf(icon) < TIMELINE_FLAG_RANK.indexOf(open.icon)) open.icon = icon;
+      continue;
+    }
+    open = { at: flag.at, last: flag.at, icon, flags: [flag] };
+    groups.push(open);
+  }
+  return groups;
+}

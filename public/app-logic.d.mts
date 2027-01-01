@@ -1056,3 +1056,79 @@ export declare function timelineJoinLinks<L extends { kind: string; among: strin
   view: { since: number; until: number },
   widthPx: number,
 ): Array<TimelineLinkGroup<L>>;
+export type TimelineScopeLike = { kind: "cr"; cr: string } | { kind: "wave"; release: string; wave: string } | { kind: "release"; release: string };
+export declare function timelineAddressOf(shown: {
+  view: { since: number; until: number } | null;
+  scope: TimelineScopeLike | null;
+  fitted: boolean;
+}): string;
+export declare function timelineAddressRead(
+  search: string,
+  queue: ReadonlyArray<{ cr: string; release: string | null; wave: string }>,
+): { scope: TimelineScopeLike } | { view: { since: number; until: number } } | null;
+export interface TimelinePartyNamed {
+  address: string;
+  project: string;
+}
+export declare function timelineMessageFacts(
+  message: TimelineMessageLike & { inReplyTo?: number; answeredAt?: number },
+  messages: ReadonlyArray<TimelineMessageLike>,
+): {
+  subject: string;
+  from: TimelinePartyNamed;
+  to: TimelinePartyNamed[];
+  cc: TimelinePartyNamed[];
+  at: number;
+  answers: null | { subject: string | null };
+  answeredAt: number | null;
+};
+export declare function timelineLinkFacts<L extends { kind: string; among: string; from: string; to: string; at: number; subject?: string }>(
+  group: TimelineLinkGroup<L>,
+): {
+  kind: string;
+  from: string;
+  to: string;
+  toCount: number;
+  fromCount: number;
+  first: number;
+  last: number;
+  items: Array<{ at: number; from: string; to: string; subject: string | null }>;
+};
+export declare function timelineHandoffFacts(
+  link: TimelineLink,
+  sessions: ReadonlyArray<{ id: string; agentId: string; role: string; startedAt: number; endedAt?: number; status: string; cost?: TimelineCostLike }>,
+): Record<string, unknown>;
+export declare function timelineRunFacts(run: {
+  agentId: string;
+  kind: string;
+  outcome: string;
+  tier?: string;
+  total?: number;
+  failed?: number;
+  durationMs?: number;
+  cycleId?: number;
+  cr?: string;
+}): {
+  suite: string;
+  total: number | null;
+  passed: number | null;
+  failed: number | null;
+  lengthMs: number | null;
+  agentId: string;
+  cycleId: number | null;
+  cr: string | null;
+  outcome: string;
+};
+export declare function timelineSessionFacts(
+  session: { id: string; agentId: string; role: string; startedAt: number; endedAt?: number; status: string; model?: string; cost?: TimelineCostLike; cap?: { costUsd?: number } },
+  runs: ReadonlyArray<{ session?: string; outcome: string }>,
+  now: number,
+): Record<string, unknown>;
+export declare const TIMELINE_FLAG_RANK: readonly string[];
+export type TimelineFlagLike = { kind: "event"; type: string; at: number } | { kind: "gate"; outcome: string; at: number };
+export declare function timelineFlagIcon(flag: TimelineFlagLike): string;
+export declare function timelineJoinFlags<F extends TimelineFlagLike>(
+  flags: readonly F[],
+  view: { since: number; until: number },
+  widthPx: number,
+): Array<{ at: number; last: number; icon: string; flags: F[] }>;
