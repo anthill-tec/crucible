@@ -54,6 +54,7 @@ from tests.client.eda_project_harness import (
     skidl_tables,
 )
 from tests.client.live_run_harness import RecordingBoard
+from tests.client.resend_faults import is_caller_session_read
 from tests.client.skidl_erc_interpreter import (
     A_MINUTE_LATER_NET,
     CHANGED_CIRCUIT_NET,
@@ -89,7 +90,9 @@ ERC()
 class _BoardThatDeletesAFileOnItsFirstRead(RecordingBoard):
     """A `RecordingBoard` that, as it answers the first read it is sent,
     deletes `doomed` (when set): a file removed while the client waits on
-    the board, after it read its declaration and before it runs anything."""
+    the board, after it read its declaration and before it runs anything.
+    The caller's session read, made before the verb reads anything, is no
+    read of the verb's."""
 
     def __init__(self):
         super().__init__()
@@ -97,7 +100,7 @@ class _BoardThatDeletesAFileOnItsFirstRead(RecordingBoard):
         self.deleted: str | None = None
 
     def _scripted_answer(self, method, path):
-        if method == "GET":
+        if method == "GET" and not is_caller_session_read(method, path):
             with self._lock:
                 doomed, self.doomed = self.doomed, None
             if doomed is not None:
