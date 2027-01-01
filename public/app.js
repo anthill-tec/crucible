@@ -11,7 +11,7 @@
   "use strict";
 
   function main(L) {
-    const { a, b, button, div, h4, input, label, option, pre, select, span } = van.tags;
+    const { a, b, bdi, button, div, h4, input, label, option, pre, select, span } = van.tags;
 
     // ── State ───────────────────────────────────────────────────────────
     const state = vanX.reactive({
@@ -8883,13 +8883,37 @@
       const suffix = typeof md.SANDESH_PROJECT === "string" && md.SANDESH_PROJECT !== "" ? ` - ${md.SANDESH_PROJECT}` : null;
       return suffix !== null && address.endsWith(suffix) ? address.slice(0, -suffix.length) : address;
     };
+    // Text from outside (an address, a project's name, a subject) stands
+    // isolated beside the page's own words, so that a right-to-left mark in it
+    // turns none of them around: `tlOutside` marks it FSI … PDI where the page
+    // writes its words, which a title or an aria-label keeps as they are, and
+    // `tlText` draws each marked stretch in the page's text as a <bdi> of its
+    // words alone. Every place that writes such text goes through the two.
+    const TL_FSI = "\u2068";
+    const TL_PDI = "\u2069";
+    const tlOutside = (text) => `${TL_FSI}${text}${TL_PDI}`;
+    const TL_OUTSIDE = /\u2068([^\u2068\u2069]*)\u2069/g;
+    const tlText = (words) => {
+      if (typeof words !== "string" || !words.includes(TL_FSI)) return words;
+      const out = [];
+      let from = 0;
+      for (const m of words.matchAll(TL_OUTSIDE)) {
+        if (m.index > from) out.push(words.slice(from, m.index));
+        out.push(bdi(m[1]));
+        from = m.index + m[0].length;
+      }
+      if (from < words.length) out.push(words.slice(from));
+      return out;
+    };
+    // The words as read, the isolates taken out: for measuring them.
+    const tlPlain = (words) => words.replace(/[\u2068\u2069]/g, "");
     const tlLaneName = (lane) => {
       if (lane.kind === "unknown") return "unknown agent";
       if (lane.kind === "role") return lane.role;
-      if (lane.kind === "address" || lane.kind === "project") return lane.address;
+      if (lane.kind === "address" || lane.kind === "project") return tlOutside(lane.address);
       if (lane.kind === "projects") return "other projects";
       const place = tlPlaceOf(lane.orchestrator);
-      return place === null ? lane.orchestrator : `${lane.orchestrator} · ${place}`;
+      return place === null ? lane.orchestrator : `${lane.orchestrator} · ${tlOutside(place)}`;
     };
 
     const TL_OUTCOME_WORDS = { passed: "passed", failed: "failed", aborted: "cancelled" };
@@ -9079,7 +9103,7 @@
           class: `app-tl-label${spend.over ? " app-tl-label-over" : ""}`,
           style: `height:${height}px`,
         },
-        div({ class: "app-tl-label-name", title: tlLaneName(lane) }, tlLaneName(lane)),
+        div({ class: "app-tl-label-name", title: tlLaneName(lane) }, tlText(tlLaneName(lane))),
         " ",
         div({ class: "app-tl-label-spend" }, parts),
       );
@@ -9098,7 +9122,7 @@
     const TL_FOLDED_ROOM_PX = 34;
     const TimelineProjectName = (p) => {
       if (p.projectKey !== undefined) {
-        const said = `${p.address}: open ${p.project}'s Timeline at this stretch`;
+        const said = `${tlOutside(p.address)}: open ${tlOutside(p.project)}'s Timeline at this stretch`;
         const pathname = `/p/${encodeURIComponent(p.projectKey)}/timeline`;
         // The stretch on show goes with it.
         const v = tlView.rawVal;
@@ -9117,14 +9141,14 @@
             },
           },
           span({ class: "app-tl-project-mark", "aria-hidden": "true" }, "↗"),
-          span({ class: "app-tl-project-address" }, p.address),
+          span({ class: "app-tl-project-address" }, tlText(tlOutside(p.address))),
         );
       }
-      const said = `${p.address} (${p.project}): known only through Sandesh: no project on this board has this address`;
+      const said = `${tlOutside(p.address)} (${tlOutside(p.project)}): known only through Sandesh: no project on this board has this address`;
       return span(
         { "data-testid": "timeline-project-name", class: "app-tl-project-name app-tl-project-far", tabindex: "0", title: said, "aria-label": said },
         span({ class: "app-tl-project-mark", "aria-hidden": "true" }, "⊘"),
-        span({ class: "app-tl-project-address" }, p.address),
+        span({ class: "app-tl-project-address" }, tlText(tlOutside(p.address))),
       );
     };
     const TimelineProjectsFold = (count) => {
@@ -9159,7 +9183,10 @@
         lane.kind === "projects"
           ? [
               div({ class: "app-tl-label-name" }, TimelineProjectsFold(lane.parties.length)),
-              div({ class: "app-tl-label-spend app-tl-project-names", title: lane.parties.map((p) => p.address).join(", ") }, lane.parties.map((p) => p.address).join(", ")),
+              div(
+                { class: "app-tl-label-spend app-tl-project-names", title: lane.parties.map((p) => tlOutside(p.address)).join(", ") },
+                tlText(lane.parties.map((p) => tlOutside(p.address)).join(", ")),
+              ),
             ]
           : [
               lane.head > 0 ? div({ class: "app-tl-project-head" }, TimelineProjectsFold(lane.of)) : "",
@@ -9340,9 +9367,9 @@
     const tlCardCost = (c) => (c === null || c === undefined ? "cost unknown" : `cost ${tlCostSaid(c)}`);
     // The card's first line, its parts apart, and a line of the rest.
     const tlCardHead = (...parts) =>
-      div({ "data-testid": "timeline-card-head", class: "app-tl-orange-head app-tl-card-head" }, parts.filter((p) => p !== "" && p !== null).join(" · "));
-    const tlCardLine = (...children) => div({ class: "app-tl-card-line" }, ...children);
-    const tlCardFaint = (text) => div({ class: "app-tl-card-line app-tl-card-faint" }, text);
+      div({ "data-testid": "timeline-card-head", class: "app-tl-orange-head app-tl-card-head" }, tlText(parts.filter((p) => p !== "" && p !== null).join(" · ")));
+    const tlCardLine = (...children) => div({ class: "app-tl-card-line" }, ...children.map(tlText));
+    const tlCardFaint = (text) => div({ class: "app-tl-card-line app-tl-card-faint" }, tlText(text));
     // A card laid out of words as a title gave them: its first part the head.
     const tlCardOfWords = (head, ...lines) => [tlCardHead(...[].concat(head)), ...lines.filter((l) => l !== "" && l !== null).map((l) => tlCardLine(l))];
 
@@ -9650,7 +9677,7 @@
     // A far CR's shape: the words its title gave, laid out.
     const tlCardOfCrWork = (head, lines) => () => tlCardOfWords(head, ...lines);
     // A party of a message, by address and project.
-    const tlPartyWords = (p) => `${p.address} (${p.project})`;
+    const tlPartyWords = (p) => `${tlOutside(p.address)} (${tlOutside(p.project)})`;
     const tlCardOfMessage = (ref) => () => {
       const held = [...tl.messages.values()];
       const m = tl.messages.get(`${ref.store}:${ref.id}`);
@@ -9677,7 +9704,7 @@
                 navigate(pathname, search);
               },
             },
-            `${p.project}'s Timeline at this time ↗`,
+            tlText(`${tlOutside(p.project)}'s Timeline at this time ↗`),
           ),
         );
       });
@@ -9687,7 +9714,7 @@
         tlCardLine(`from ${tlPartyWords(f.from)}`),
         tlCardLine(f.to.length === 0 ? "to nobody named" : `to ${f.to.map(tlPartyWords).join(", ")}`),
         f.cc.length === 0 ? "" : tlCardLine(`copy to ${f.cc.map(tlPartyWords).join(", ")}`),
-        f.answers === null ? "" : tlCardLine(f.answers.subject === null ? "answers an earlier message" : `answers "${f.answers.subject}"`),
+        f.answers === null ? "" : tlCardLine(f.answers.subject === null ? "answers an earlier message" : `answers "${tlOutside(f.answers.subject)}"`),
         tlCardLine(f.answeredAt === null ? "no answer on record" : `first answered ${tlCardAt(f.answeredAt)}`),
         ...links,
         tlCardFaint("the board keeps no message's text"),
@@ -9718,7 +9745,7 @@
           f.items.map((i) =>
             div(
               { "data-testid": "timeline-card-item", "data-at": i.at, class: "app-tl-card-item" },
-              `${tlCardAt(i.at)} → ${name(i.to)}${i.subject === null ? "" : `: ${i.subject}`}`,
+              tlText(`${tlCardAt(i.at)} → ${name(i.to)}${i.subject === null ? "" : `: ${tlOutside(i.subject)}`}`),
             ),
           ),
         ),
@@ -10194,19 +10221,19 @@
         const at = tlAt(first.at, now);
         if (first.kind === "start") return `start: ${from} starts an agent on ${to} at ${at}`;
         if (first.kind === "report") return `report back from ${from} to ${to} at ${at}`;
-        return `message from ${from} to ${to}${first.cc === true ? ", in copy," : ""} at ${at}: ${first.subject ?? ""}`;
+        return `message from ${from} to ${to}${first.cc === true ? ", in copy," : ""} at ${at}: ${first.subject === undefined || first.subject === null ? "" : tlOutside(first.subject)}`;
       }
       const { atTo, atFrom } = tlLinkArrivals(g);
       const more = (count) => (count > TL_LINK_SUBJECTS ? `; and ${count - TL_LINK_SUBJECTS} more` : "");
       if (atFrom > 0) {
         // Both ways: how many arrive at each end, then each subject with the
         // lane it went to.
-        const subjects = g.kind === "message" ? g.links.map((l) => `→ ${name(l.to)}: ${l.link.subject ?? ""}`) : [];
+        const subjects = g.kind === "message" ? g.links.map((l) => `→ ${name(l.to)}: ${l.link.subject === undefined || l.link.subject === null ? "" : tlOutside(l.link.subject)}`) : [];
         return `${atTo} to ${name(g.to)}, ${atFrom} to ${name(g.from)}, ${TL_LINK_KINDS_WORDS[g.kind]} both ways, ${tlAt(g.at, now)} to ${tlAt(g.last, now)}${
           subjects.length > 0 ? `: ${subjects.slice(0, TL_LINK_SUBJECTS).join("; ")}${more(subjects.length)}` : ""
         }; open to part them`;
       }
-      const subjects = g.kind === "message" ? g.links.map((l) => l.link.subject ?? "") : [];
+      const subjects = g.kind === "message" ? g.links.map((l) => (l.link.subject === undefined || l.link.subject === null ? "" : tlOutside(l.link.subject))) : [];
       const named = subjects.slice(0, TL_LINK_SUBJECTS).join("; ");
       return `${n} ${TL_LINK_KINDS_WORDS[g.kind]} from ${name(g.from)} to ${name(g.to)}, ${tlAt(g.at, now)} – ${tlAt(g.last, now)}${
         subjects.length > 0 ? `: ${named}${more(subjects.length)}` : ""
@@ -10770,7 +10797,7 @@
             if (said === null) continue;
             text = `${tlLaneName(lane)} ${said}`;
           }
-          items.push({ text, el: () => span({ "data-testid": "timeline-line-lane", "data-lane": lane.id }, text) });
+          items.push({ text: tlPlain(text), el: () => span({ "data-testid": "timeline-line-lane", "data-lane": lane.id }, tlText(text)) });
         }
       } else {
         const crs = L.timelineCrsAtWork(ofScope, at, now);
