@@ -65,8 +65,8 @@ function goalsRoute(b: Board): string {
 }
 
 /** One goals POST; the body's fields beside `agentId` are sent as given. */
-export function postGoal(b: Board, fields: Record<string, unknown>, agentId: string | undefined = ORCH): Promise<Answer> {
-  return postJson(b.h, goalsRoute(b), agentId === undefined ? fields : { agentId, ...fields });
+export function postGoal(b: Board, fields: Record<string, unknown>, agentId: string | null = ORCH): Promise<Answer> {
+  return postJson(b.h, goalsRoute(b), agentId === null ? fields : { agentId, ...fields });
 }
 
 /** A goals POST that must be accepted: 200, ok. */

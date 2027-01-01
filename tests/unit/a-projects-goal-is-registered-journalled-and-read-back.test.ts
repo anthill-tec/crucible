@@ -376,7 +376,7 @@ describe("a CR's goal is never refused or changed by the goals", () => {
 describe("who registers, changes and withdraws a goal", () => {
   test("no agentId is refused 409 with cr-plan's own words, and nothing is kept", async () => {
     const b = await goalsBoard();
-    const res = await postGoal(b, { goal: "at-a-glance", promise: PROMISE }, undefined);
+    const res = await postGoal(b, { goal: "at-a-glance", promise: PROMISE }, null);
     expectRefused(res, 409);
     expect(res.body.error).toBe("a registered caller is required — this request carried no agentId");
     expect((await readGoals(b)).goals).toEqual([]);
