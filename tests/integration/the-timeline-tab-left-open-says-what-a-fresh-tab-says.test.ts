@@ -123,8 +123,8 @@ describe("a tab left open on a scope where one agent is lost while another works
 
       const ticks = await runTo(s, known, m(20), at);
       expectReadsOnlyAtThresholds(ticks);
-      expect(dueTicks(ticks), "the reviewer's time comes at m22; the coder's at m29:40, ten minutes after the report the page read").toEqual(
-        at >= m(30) ? ["m22 verify-1", "m30 red-1"] : ["m22 verify-1"],
+      expect(dueTicks(ticks), "the reviewer's time comes at m22; the coder's at m31:52, ten minutes after the sign of life the read at m22 gave").toEqual(
+        at >= m(30) ? ["m22 verify-1", "m32 red-1"] : ["m22 verify-1"],
       );
       const red = agent(s, "red-1").session;
       expect(markOf(red), "the open tab: the coder, heard by the board all along, at work").toEqual({ state: "running", end: null });
