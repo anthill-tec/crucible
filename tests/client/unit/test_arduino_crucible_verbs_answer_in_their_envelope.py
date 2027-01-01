@@ -89,7 +89,7 @@ def _post_call_for_path(post_mock, path):
 
 #: What the home view adds on a board with nothing open: the queue, then a
 #: release to plan.
-EMPTY_BOARD_STEPS = ["queue --agent <agentId> — the CRs filed and their order",
+EMPTY_BOARD_STEPS = ["queue — the CRs filed and their order",
                      "release-propose --label <label> --target <date> --agent <agentId> — a release to plan"]
 
 
