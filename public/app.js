@@ -10429,10 +10429,11 @@
     const TL_CHAR_PX = L.TIMELINE_CHAR_PX;
     // No line is drawn through words: each cycle's and merge's line, where
     // words stand across it, is drawn in parts that leave them clear: a
-    // shape's words, a CR's name, a flag's, a lane's own word, a run's words
-    // and a spend point's.
+    // shape's words, a CR's name, a cycle's or a merge's name (one near the
+    // right edge stands back over the lines before it), a flag's, a lane's
+    // own word, a run's words and a spend point's.
     const TL_WORDS =
-      ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-icon, .app-tl-word-text, .app-tl-run-bar-words, .app-tl-spend-point-words";
+      ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-cycle-tag, .app-tl-merge-tag, .app-tl-icon, .app-tl-word-text, .app-tl-run-bar-words, .app-tl-spend-point-words";
     const TL_LINE_CLEAR_PX = 2;
     const tlCutLines = (viewEl) => {
       const lines = Array.from(viewEl.querySelectorAll(".app-tl-cycle, .app-tl-merge"));
