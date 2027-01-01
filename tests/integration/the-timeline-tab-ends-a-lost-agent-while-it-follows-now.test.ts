@@ -9,10 +9,11 @@
 // gone, and so is any session whose end the board's read takes back. An agent
 // that reports while the tab is open and is then lost is ended at that report
 // and abandoned from there, the first time and again after it came back, and
-// the open tab says of it what a tab opened fresh says. Following now asks
-// the board for it only as a report comes: the clock's tick reads nothing, a
-// report costs one read of the newest stretch and one of the extent of the
-// scope on show.
+// the open tab says of it what a tab opened fresh says. The page asks the
+// board before it ends anyone: at the tick where an agent's time for lost has
+// come, one read of the stretch about now and one of the extent of the scope
+// on show; a tick with nobody near that time reads nothing; a report costs one
+// read of the newest stretch and one of the extent of the scope on show.
 //
 // The page is the real one under happy-dom (tests/helpers/timeline-tab-board.ts
 // has the parts it reads). The timeline's two reads are answered by a real
@@ -76,7 +77,7 @@ afterEach(async () => {
 });
 
 describe("on a tab that follows now, an agent the board takes for lost after the page read it", () => {
-  test("the clock's tick alone, once the project's time for lost has passed with nothing reported, ends it at its last report, abandoned, and asks the board for nothing", async () => {
+  test("the clock's tick, once the project's time for lost has passed with nothing reported, asks the board once, the stretch about now and the scope's extent, and its answer ends it at its last report, abandoned", async () => {
     const s = await scene("timeline-open-lost-tick", "CR-B");
     await open(s, m(20));
     const before = sessionMark(s.verify);
@@ -91,7 +92,7 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     const reads = readsNow();
     await tick();
 
-    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    expect(readsSince(reads), "the tick at the loss reads the stretch about now and CR-A's extent, once each").toEqual({ stretches: 1, extents: 1 });
     expectDrawnToItsLastReport(s);
     const green = sessionMark(s.green);
     expect(green.getAttribute("data-state"), "the coder, silent four minutes, is still at work").toBe("running");
@@ -185,7 +186,9 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     const reads = readsNow();
     await tick();
 
-    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    const loss = readsSince(reads);
+    expect(loss.stretches, "the tick at the loss reads the stretch about now, once").toBe(1);
+    expect(loss.extents, "and the scope's extent once at most, the view zoomed by hand").toBeLessThanOrEqual(1);
     expect(numberAttr(shape(), "data-start")).toBe(m(5));
     expect(numberAttr(shape(), "data-end"), "lost, its shape ends at its last report").toBe(VERIFY_LAST);
   });
@@ -225,7 +228,7 @@ describe("on a tab that follows now, an agent that reports while the tab is open
     const reads = readsNow();
     await tick();
 
-    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    expect(readsSince(reads), "the tick at the loss reads the stretch about now and CR-A's extent, once each").toEqual({ stretches: 1, extents: 1 });
     const lost = sessionMark(s.verify);
     expect(lost.getAttribute("data-state"), "silent past the time for lost: abandoned").toBe("abandoned");
     expect(numberAttr(lost, "data-end"), "drawn to the report the tab read, m21, and no further").toBe(m(21));
@@ -255,7 +258,7 @@ describe("on a tab that follows now, an agent that reports while the tab is open
     const reads = readsNow();
     await tick();
 
-    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    expect(readsSince(reads), "the tick at the second loss reads the stretch about now and CR-A's extent, once each").toEqual({ stretches: 1, extents: 1 });
     const lost = sessionMark(s.verify);
     expect(lost.getAttribute("data-state"), "silent past the time for lost again: abandoned").toBe("abandoned");
     expect(numberAttr(lost, "data-end"), "drawn to its second report, m33, and no further").toBe(m(33));

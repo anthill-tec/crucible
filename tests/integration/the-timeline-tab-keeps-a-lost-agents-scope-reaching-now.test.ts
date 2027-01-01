@@ -4,8 +4,9 @@
 // session of the scope is still open. *Abandoned* then runs on the lost
 // agent's lane from its last report to now, as wide as on a fresh tab at each
 // later moment, and the summary says the same length, and the same minutes of
-// the scope's close in. It costs at most one read of the scope's extent for
-// each loss, and none at a tick. The same after a second loss, and after a
+// the scope's close in. Each moment an agent's time for lost comes costs one
+// read of the stretch about now and one of the scope's extent, and a tick
+// with nobody near that time none. The same after a second loss, and after a
 // lost agent reports again (its word goes, and the scope runs on). A scope
 // with nothing of it still open ends where a fresh tab ends it.
 //
@@ -86,11 +87,13 @@ async function expectSameAsAFreshTab(s: Scene, at: number, lastReport: number, o
   expect(openTab.closeIn.summary, "the open tab close in: the same summary").toEqual(fresh.closeIn.summary);
 }
 
-/** At most one read of the extent, and no read of a stretch. */
-function expectAtMostOneExtentRead(reads: Reads, what: string): void {
-  expect(reads.stretches, `${what}: no stretch is read`).toBe(0);
-  expect(reads.extents, `${what}: at most one read of the scope's extent`).toBeLessThanOrEqual(1);
+/** One read of the stretch about now, and one of the fitted scope's extent. */
+function expectOneReadPair(reads: Reads, what: string): void {
+  expect(reads, `${what}: one read of the stretch about now and one of the scope's extent`).toEqual({ stretches: 1, extents: 1 });
 }
+
+/** The coder on CR-B, last heard at m19: its time for lost comes at m29. */
+const CODER_LOST_AT = m(29);
 
 // The tab opens at m20 on CR-A, the reviewer silent since m12 and at work;
 // its time for lost passes at m22, and the tick at m23 ends it there.
@@ -107,11 +110,15 @@ describe("on a tab that follows now with nobody else reporting, a scope with a s
 
       const beforeLoss = readsNow();
       await tickAt(m(23));
-      expectAtMostOneExtentRead(readsSince(beforeLoss), "the loss");
+      expectOneReadPair(readsSince(beforeLoss), "the loss");
+      let coderAsked = false;
       for (const later of [...ticks, ...(at > m(23) ? [at] : [])]) {
         const before = readsNow();
         await tickAt(later);
-        expect(readsSince(before), `the tick at m${(later - m(0)) / 60_000} reads nothing of the timeline`).toEqual({ stretches: 0, extents: 0 });
+        if (!coderAsked && later >= CODER_LOST_AT) {
+          coderAsked = true;
+          expectOneReadPair(readsSince(before), `the tick at m${(later - m(0)) / 60_000}, the coder's time for lost come`);
+        } else expect(readsSince(before), `the tick at m${(later - m(0)) / 60_000}, nobody's time come, reads nothing of the timeline`).toEqual({ stretches: 0, extents: 0 });
       }
 
       const openTab = await readTab(s);
@@ -128,7 +135,7 @@ describe("on a tab that follows now with nobody else reporting, a scope with a s
 
     const beforeLoss = readsNow();
     await tickAt(m(36));
-    expectAtMostOneExtentRead(readsSince(beforeLoss), "the second loss");
+    expectOneReadPair(readsSince(beforeLoss), "the second loss");
     const before = readsNow();
     await tickAt(m(44));
     expect(readsSince(before), "the tick after it reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
@@ -147,10 +154,12 @@ describe("on a tab that follows now with nobody else reporting, a scope with a s
     const back = saysOf(s.verify, "role:VERIFY");
     expect(back.mark, "it reported: at work, drawn with no end").toEqual({ state: "running", end: null });
     expect(abandonedOf(back), "its abandoned is gone").toEqual([]);
-    const before = readsNow();
+    let before = readsNow();
     await tickAt(m(29));
+    expectOneReadPair(readsSince(before), "the tick at m29, the coder's time for lost come");
+    before = readsNow();
     await tickAt(m(33));
-    expect(readsSince(before), "the ticks read nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    expect(readsSince(before), "the tick at m33, nobody's time come, reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
 
     const openTab = await readTab(s);
     await reopen(s, m(33));
