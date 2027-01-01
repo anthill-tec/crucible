@@ -34,6 +34,7 @@ Feature: the Timeline tab keeps reaching now as time passes, without a poll
     When I open the Timeline's address with the page's clock running from the records' time
     Then the timeline's view reaches the page's now
     When I scroll the lanes down to the lowest lane with a session and click that session
+    And I move the pointer off the chart, the session's card standing by its focus
     And a minute passes on the page's clock
     Then the view was fitted anew, and the session clicked still has the focus and its own card, the lanes scrolled where they were
 

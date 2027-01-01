@@ -124,6 +124,16 @@ Step("I scroll the lanes down to the lowest lane with a session and click that s
   world.clicked = clicked;
 });
 
+// The pointer gone, the card stands by the focus alone: a redraw that takes
+// the mark away must not take its card with it.
+Step("I move the pointer off the chart, the session's card standing by its focus", async ({ page, world }) => {
+  await page.mouse.move(2, 2, { steps: 4 });
+  await page.waitForTimeout(600);
+  const now = await focusedNow(page);
+  expect(now.session, "the session keeps the focus").toBe((world.clicked as Focused).session);
+  expect(now.cardShown, "its card stands by the focus, the pointer gone").toBe(true);
+});
+
 Step("a minute passes on the page's clock", async ({ page }) => {
   await page.clock.fastForward("01:00");
 });
