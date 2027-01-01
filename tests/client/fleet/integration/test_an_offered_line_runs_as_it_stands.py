@@ -17,6 +17,12 @@ The feature: an agent that follows `help[]` alone gets where it is going.
   the agent's own id.
 - A tier (`unit`, `integration`, `module`, `e2e`, `bdd`) is offered only
   where the project declares a target for it.
+- The gate a CR closes on: `cycle-done`'s gate names the cycle just done;
+  a scoped gate refused for want of a `[gate.scope]` table offers the full
+  gate with the call's own options but `--scope`; a passing gate offers its
+  cycle's `cycle-done` while the cycle is active, and the CR's `cr-close`
+  once it is done. A `cr-close` refused for want of a gate comes to its
+  close by running each answer's first line, none twice.
 
 No fake can prove it: whether a line runs as printed is the client's parser
 and the board's own refusal, read in the state where the line is offered.
@@ -39,6 +45,7 @@ from pathlib import Path
 from tests.client import client_fleet_envelope_census_helpers as census
 from tests.client.command_walk import (
     AGENT,
+    COMMIT,
     CR,
     CYCLE_ACTIVE_STEPS,
     ORCHESTRATOR,
@@ -69,14 +76,28 @@ MAX_STEPS = 6
 NEWCOMER = "fresh-orchestrator"
 
 
-def _agent_of(words):
+#: The clients that read no dependency graph: their gate asked to scope a
+#: project that declares no `[gate.scope]` table is refused in the shared
+#: words, whose last line is the full gate.
+SCOPE_REFUSED_IN_SHARED_WORDS = ("python", "bun", "arduino", "eda")
+
+#: How many answers a CR refused its close for want of a gate may take to
+#: close: the refusal, the scoped gate refused, the full gate, the close.
+MAX_CLOSE_STEPS = 4
+
+
+def _option_of(words, flag):
     words = list(words)
     for i, word in enumerate(words):
-        if word == "--agent" and i + 1 < len(words):
+        if word == flag and i + 1 < len(words):
             return words[i + 1]
-        if word.startswith("--agent="):
+        if word.startswith(f"{flag}="):
             return word.split("=", 1)[1]
     return None
+
+
+def _agent_of(words):
+    return _option_of(words, "--agent")
 
 
 def _words(line):
@@ -346,6 +367,83 @@ class AnOfferedLineRunsAsItStandsTest(unittest.TestCase):
         self.assertEqual(_agent_of(lines[0].words), AGENT, where)
         ran = self.run_as_printed(walk, ctx, lines[0], AGENT)
         self.assertTrue(self.assert_ran("python", ran).get("events"), ran)
+
+    # -- the gate a CR closes on ----------------------------------------------------
+
+    def test_a_scope_refusals_full_gate_carries_the_calls_options_but_scope(self):
+        def job(stack, walk):
+            if stack not in SCOPE_REFUSED_IN_SHARED_WORDS:
+                return None
+            ctx = self.state(walk, CYCLE_ACTIVE_STEPS, "scope-refused")
+            argv = ["pre-merge-gate", "--scope", "--agent", ORCHESTRATOR,
+                    "--cycle", ctx["cycle"], "--skip-check"]
+            code, axi = self.call_in(walk, ctx, argv)
+            return ctx, argv, code, axi, self.lines_naming(walk, axi, "pre-merge-gate")
+
+        answered = {stack: found for stack, found in self.each_client(job).items() if found}
+        self.assertEqual(sorted(answered), sorted(SCOPE_REFUSED_IN_SHARED_WORDS))
+        for stack, (ctx, argv, code, axi, lines) in answered.items():
+            with self.subTest(client=stack):
+                where = self.where(stack, argv, code, axi)
+                self.assertIs(axi.get("ok"), False, where)
+                full = [c for c in lines if "--scope" not in c.words]
+                self.assertEqual(len(full), 1, f"one full gate offered: {where}")
+                words = list(full[0].words)
+                self.assertEqual((_option_of(words, "--agent"), _option_of(words, "--cycle")),
+                                 (ORCHESTRATOR, ctx["cycle"]), where)
+                self.assertIn("--skip-check", words, where)
+
+    def test_cycle_done_offers_the_gate_bound_to_the_cycle_it_has_done(self):
+        def job(stack, walk):
+            ctx = self.state(walk, CYCLE_ACTIVE_STEPS, "cycle-done-gate")
+            argv = ["cycle-done", ctx["cycle"], "--agent", ORCHESTRATOR]
+            code, done = self.call_in(walk, ctx, argv)
+            return ctx, argv, code, done, self.lines_naming(walk, done, "pre-merge-gate")
+
+        for stack, (ctx, argv, code, done, lines) in self.each_client(job).items():
+            with self.subTest(client=stack):
+                where = self.where(stack, argv, code, done)
+                self.assertIs(done.get("ok"), True, where)
+                self.assertEqual(len(lines), 1, where)
+                words = list(lines[0].words)
+                self.assertEqual((_option_of(words, "--agent"), _option_of(words, "--cycle")),
+                                 (ORCHESTRATOR, ctx["cycle"]), where)
+
+    def test_a_passing_gate_whose_cycle_is_active_offers_that_cycles_done_first(self):
+        walk = self.walks["python"]
+        ctx = self.state(walk, CYCLE_ACTIVE_STEPS, "gate-active")
+        argv = ["pre-merge-gate", "--agent", ORCHESTRATOR, "--cycle", ctx["cycle"]]
+        code, axi = self.call_in(walk, ctx, argv)
+        where = self.where("python", argv, code, axi)
+        self.assertIs(axi.get("ok"), True, where)
+        commands = named_commands(help_lines(axi), walk.verbs)
+        self.assertTrue(commands, where)
+        self.assertEqual(list(commands[0].words),
+                         ["cycle-done", ctx["cycle"], "--agent", ORCHESTRATOR], where)
+
+    def test_a_cr_close_refused_for_want_of_a_gate_comes_to_its_close_by_each_first_line(self):
+        walk = self.walks["python"]
+        ctx = self.state(walk, CYCLE_ACTIVE_STEPS, "close-loop")
+        walk.setup(ctx, "cycle-done", ctx["cycle"], "--agent", ORCHESTRATOR)
+        argv = walk.with_project_dir(
+            "cr-close", ["cr-close", "--commit", COMMIT, "--agent", ORCHESTRATOR], ctx)
+        met, trail, closed = [], [], None
+        for _step in range(MAX_CLOSE_STEPS):
+            code, axi = walk.call(ctx, argv)[:2]
+            trail.append(self.where("python", argv, code, axi))
+            if argv[:1] == ["cr-close"] and axi.get("ok") is True:
+                closed = axi
+                break
+            met.append(argv)
+            commands = named_commands(help_lines(axi), walk.verbs)
+            if not commands:
+                break
+            argv = walk.as_printed(commands[0], ctx, ORCHESTRATOR)
+            self.assertNotIn(argv, met, "a line met twice:\n" + "\n".join(trail))
+        why = "\n".join(trail)
+        self.assertIsNotNone(closed, f"no close in {MAX_CLOSE_STEPS} answers:\n{why}")
+        self.assertEqual(met[0][:1], ["cr-close"], f"the close was refused first:\n{why}")
+        self.assertEqual((closed or {}).get("cr"), CR, why)
 
 
 if __name__ == "__main__":
