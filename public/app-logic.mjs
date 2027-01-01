@@ -2325,6 +2325,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 /** The widest view, and the longest stretch one read asks for: 31 days. */
 export const TIMELINE_MOST_MS = 31 * DAY_MS;
+/** The events' icons, the most pressing first. */
+export const TIMELINE_FLAG_RANK = ["gate-failed", "question", "ruling", "decision", "gate-passed", "note", "other"];
 /** The narrowest view: five minutes. */
 export const TIMELINE_LEAST_MS = 5 * MINUTE_MS;
 const TIMELINE_ZOOM_STEP = 1.5;
@@ -2828,6 +2830,16 @@ if (typeof window !== "undefined") {
     timelineAtWork,
     timelineCrsAtWork,
     timelineLaneWordAt,
+    timelineAddressOf,
+    timelineAddressRead,
+    timelineMessageFacts,
+    timelineLinkFacts,
+    timelineHandoffFacts,
+    timelineRunFacts,
+    timelineSessionFacts,
+    TIMELINE_FLAG_RANK,
+    timelineFlagIcon,
+    timelineJoinFlags,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {
@@ -3417,8 +3429,6 @@ export function timelineSessionFacts(session, runs, _now) {
   };
 }
 
-/** The events' icons, the most pressing first. */
-export const TIMELINE_FLAG_RANK = ["gate-failed", "question", "ruling", "decision", "gate-passed", "note", "other"];
 
 /** An event's or a gate's icon: by the event's type whatever its case, a gate by its outcome. */
 export function timelineFlagIcon(flag) {

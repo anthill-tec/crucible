@@ -3824,6 +3824,76 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-orange-item { white-space: nowrap; }
 .app-tl-orange-head .app-session-faint { color: inherit; }
 .app-tl-orange-body { overflow: hidden; max-height: 32px; }
+/* A mark's card: the look of the orange line's label, beside its mark, a
+   little point towards it; at most 420 px wide and half the window high,
+   then it scrolls inside. */
+.app-tl-card {
+  position: fixed;
+  z-index: 40;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 420px;
+  border: 1px solid var(--ember-dim);
+  border-radius: 4px;
+  background: rgba(21, 24, 29, 0.94);
+  color: var(--ink-dim);
+  font: 11px/16px var(--mono);
+  user-select: text;
+}
+.app-tl-card[hidden] { display: none; }
+.app-tl-card-body {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+/* The point: a small square turned half out of the card's edge. */
+.app-tl-card::before {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: rgb(21, 24, 29);
+  border: 1px solid var(--ember-dim);
+  pointer-events: none;
+}
+.app-tl-card[data-side="above"]::before { bottom: -5px; left: calc(var(--tl-card-point, 16px) - 5px); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+.app-tl-card[data-side="below"]::before { top: -5px; left: calc(var(--tl-card-point, 16px) - 5px); border-width: 1px 0 0 1px; transform: rotate(45deg); }
+.app-tl-card[data-side="right"]::before { left: -5px; top: calc(var(--tl-card-point, 16px) - 5px); border-width: 0 0 1px 1px; transform: rotate(45deg); }
+.app-tl-card[data-side="left"]::before { right: -5px; top: calc(var(--tl-card-point, 16px) - 5px); border-width: 1px 1px 0 0; transform: rotate(45deg); }
+.app-tl-card-head { color: var(--heat); }
+.app-tl-card-line { color: var(--ink-dim); }
+.app-tl-card-faint { color: var(--ink-faint); }
+.app-tl-card-subject { white-space: pre-wrap; }
+.app-tl-card-items { margin: 2px 0; }
+.app-tl-card-item { padding: 1px 0; }
+.app-tl-card-flag { display: flex; align-items: baseline; gap: 6px; }
+.app-tl-card-flag > svg { flex: none; align-self: center; }
+.app-tl-card-link { color: var(--heat); }
+.app-tl-card-zoom {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--heat);
+  font: inherit;
+  cursor: pointer;
+}
+/* An event's icon on its lane's one line; joined, its number beside it. */
+.app-tl-icon {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  transform: translateX(-8px);
+  font: 11px/16px var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 3;
+}
+.app-tl-icon > svg { display: block; flex: none; }
+.app-tl-key-item > .app-tl-icon-svg { flex: none; }
 .app-tl-orange-handle {
   position: absolute;
   top: 3px;

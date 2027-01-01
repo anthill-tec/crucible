@@ -8339,6 +8339,7 @@
       focusKey: null,
       // The links drawn, as marks of the keyboard's walk on their receivers' lanes.
       linkMarks: [],
+      flagMarks: [],
     });
     let tl = freshTimeline(null);
     const tlView = van.state(null);
@@ -9194,33 +9195,478 @@
 
     const tlAt = (ms, now) => L.clockTime(ms, now, boardZone());
 
+    // ── A mark's card ───────────────────────────────────────────────────
+    // One card for every mark, outside the view, made once and filled only
+    // when it is asked for: 120 ms after the pointer came onto a mark, at once
+    // under the keyboard's focus. It stays while the pointer is on the mark or
+    // on the card, or the focus on the mark; a click or Enter on an event's
+    // icon pins it until Escape, a click elsewhere or a second click. It has
+    // the look of the orange line's label, which gives way while it stands,
+    // and never stands over its own mark. Each mark is given the maker of
+    // its card's contents as it is drawn; every word from outside is text.
+    const TL_CARD_SHOW_MS = 120;
+    const TL_CARD_LEAVE_MS = 150;
+    const TL_CARD_MOST_PX = 420;
+    const TL_CARD_GAP_PX = 9;
+    const TL_CARD_EDGE_PX = 4;
+    const tlCardFills = new WeakMap();
+    const tlCardFor = (el, fill) => {
+      tlCardFills.set(el, fill);
+      return el;
+    };
+    const tlCard = { el: null, body: null, mark: null, key: null, pinned: false, onMark: false, onCard: false, focus: false, showTimer: null, leaveTimer: null };
+    const tlCardUp = () => tlCard.el !== null && tlCard.el.isConnected && !tlCard.el.hidden;
+    // The mark a node of the view stands in, when it has a card.
+    const tlCardMarkOf = (node) => {
+      for (let n = node; n !== null && n !== undefined && n.nodeType === 1; n = n.parentNode) {
+        if (tlCardFills.has(n)) return n;
+        if (n.getAttribute?.("data-testid") === "timeline-view") return null;
+      }
+      return null;
+    };
+    const tlCardClear = () => {
+      clearTimeout(tlCard.showTimer);
+      clearTimeout(tlCard.leaveTimer);
+      tlCard.showTimer = null;
+      tlCard.leaveTimer = null;
+    };
+    // The line's label gives way while a card stands.
+    const tlCardLabels = (up) => {
+      for (const l of document.querySelectorAll('[data-testid="timeline-line-label"]')) l.hidden = up;
+    };
+    // The time of a card, in the project's zone with its day.
+    const tlCardAt = (at) => {
+      if (!Number.isFinite(at)) return "unknown";
+      const p = L.timelineLineParts(at, boardZone());
+      return `${p.day.slice(5)} ${tlPad2(p.hour)}:${tlPad2(p.minute)}`;
+    };
+    const tlCardCost = (c) => (c === null || c === undefined ? "cost unknown" : `cost ${tlCostSaid(c)}`);
+    // The card's first line, its parts apart, and a line of the rest.
+    const tlCardHead = (...parts) =>
+      div({ "data-testid": "timeline-card-head", class: "app-tl-orange-head app-tl-card-head" }, parts.filter((p) => p !== "" && p !== null).join(" · "));
+    const tlCardLine = (...children) => div({ class: "app-tl-card-line" }, ...children);
+    const tlCardFaint = (text) => div({ class: "app-tl-card-line app-tl-card-faint" }, text);
+    // A card laid out of words as a title gave them: its first part the head.
+    const tlCardOfWords = (head, ...lines) => [tlCardHead(...[].concat(head)), ...lines.filter((l) => l !== "" && l !== null).map((l) => tlCardLine(l))];
+
+    const tlCardBox = () => {
+      const pane = document.querySelector('[data-testid="timeline-pane"]');
+      if (pane === null) return null;
+      if (tlCard.el === null || tlCard.el.parentNode !== pane) {
+        tlCard.body = div({ class: "app-tl-card-body" });
+        tlCard.el = div({ "data-testid": "timeline-card", class: "app-tl-card", role: "tooltip", hidden: true }, tlCard.body);
+        tlCard.el.addEventListener("pointerenter", () => {
+          tlCard.onCard = true;
+          clearTimeout(tlCard.leaveTimer);
+        });
+        tlCard.el.addEventListener("pointerover", () => {
+          tlCard.onCard = true;
+          clearTimeout(tlCard.leaveTimer);
+        });
+        tlCard.el.addEventListener("pointerleave", () => {
+          tlCard.onCard = false;
+          tlCardLeaveSoon();
+        });
+        pane.append(tlCard.el);
+      }
+      return tlCard.el;
+    };
+    // The card stands by `mark`, whole within the window, never over it:
+    // above where there is room, else below, else beside.
+    const tlCardPlace = (mark) => {
+      const card = tlCard.el;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      card.style.maxWidth = `${Math.min(TL_CARD_MOST_PX, vw - 2 * TL_CARD_EDGE_PX)}px`;
+      tlCard.body.style.maxHeight = `${Math.floor(vh / 2) - 2}px`;
+      const r = mark.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      const w = c.width;
+      const h = c.height;
+      const mid = r.left + r.width / 2;
+      const across = (x) => Math.min(Math.max(x, TL_CARD_EDGE_PX), Math.max(TL_CARD_EDGE_PX, vw - w - TL_CARD_EDGE_PX));
+      const down = (y) => Math.min(Math.max(y, TL_CARD_EDGE_PX), Math.max(TL_CARD_EDGE_PX, vh - h - TL_CARD_EDGE_PX));
+      let side;
+      let left;
+      let top;
+      if (r.top - TL_CARD_GAP_PX - h >= TL_CARD_EDGE_PX) {
+        side = "above";
+        top = r.top - TL_CARD_GAP_PX - h;
+        left = across(mid - 20);
+      } else if (r.bottom + TL_CARD_GAP_PX + h <= vh - TL_CARD_EDGE_PX) {
+        side = "below";
+        top = r.bottom + TL_CARD_GAP_PX;
+        left = across(mid - 20);
+      } else if (r.right + TL_CARD_GAP_PX + w <= vw - TL_CARD_EDGE_PX) {
+        side = "right";
+        left = r.right + TL_CARD_GAP_PX;
+        top = down(r.top + r.height / 2 - 20);
+      } else {
+        side = "left";
+        left = Math.max(TL_CARD_EDGE_PX, r.left - TL_CARD_GAP_PX - w);
+        top = down(r.top + r.height / 2 - 20);
+      }
+      card.setAttribute("data-side", side);
+      card.style.left = `${Math.round(left)}px`;
+      card.style.top = `${Math.round(top)}px`;
+      // The little point towards the mark.
+      const point = side === "above" || side === "below" ? Math.min(Math.max(mid - left, 10), Math.max(10, w - 10)) : Math.min(Math.max(r.top + r.height / 2 - top, 10), Math.max(10, h - 10));
+      card.style.setProperty("--tl-card-point", `${Math.round(point)}px`);
+    };
+    const tlCardShow = (mark, pinned = false) => {
+      const fill = tlCardFills.get(mark);
+      const card = tlCardBox();
+      if (fill === undefined || card === null) return;
+      tlCardClear();
+      if (!tlCardUp() || tlCard.mark !== mark) {
+        tlCard.body.replaceChildren(...fill().filter((n) => n !== "" && n !== null));
+        tlCard.body.scrollTop = 0;
+      }
+      tlCard.mark = mark;
+      tlCard.key = tlMarkKeyOf(mark);
+      tlCard.pinned = pinned;
+      card.setAttribute("data-pinned", String(pinned));
+      card.hidden = false;
+      tlCardPlace(mark);
+      tlCardLabels(true);
+    };
+    const tlCardHide = () => {
+      tlCardClear();
+      tlCard.mark = null;
+      tlCard.key = null;
+      tlCard.pinned = false;
+      tlCard.onCard = false;
+      if (tlCard.el !== null) {
+        tlCard.el.hidden = true;
+        tlCard.body.replaceChildren();
+      }
+      tlCardLabels(false);
+    };
+    const tlCardLeaveSoon = () => {
+      clearTimeout(tlCard.leaveTimer);
+      tlCard.leaveTimer = setTimeout(() => {
+        tlCard.leaveTimer = null;
+        if (!tlCard.pinned && !tlCard.onMark && !tlCard.onCard && !tlCard.focus) tlCardHide();
+      }, TL_CARD_LEAVE_MS);
+    };
+    // The view's pointer and focus, read for the marks' cards.
+    const tlCardPointerOver = (e) => {
+      const mark = tlCardMarkOf(e.target);
+      if (mark === null) return;
+      tlCard.onMark = true;
+      clearTimeout(tlCard.leaveTimer);
+      if (tlCardUp() && tlCard.mark === mark) return;
+      if (tlCard.pinned && tlCardUp()) return;
+      clearTimeout(tlCard.showTimer);
+      tlCard.showTimer = setTimeout(() => {
+        tlCard.showTimer = null;
+        if (mark.isConnected) tlCardShow(mark);
+      }, TL_CARD_SHOW_MS);
+    };
+    const tlCardPointerOut = (e) => {
+      const mark = tlCardMarkOf(e.target);
+      if (mark === null) return;
+      if (e.relatedTarget instanceof Node && mark.contains(e.relatedTarget)) return;
+      tlCard.onMark = false;
+      clearTimeout(tlCard.showTimer);
+      tlCard.showTimer = null;
+      if (tlCardUp()) tlCardLeaveSoon();
+    };
+    const tlCardFocus = (e) => {
+      const mark = tlCardMarkOf(e.target);
+      if (mark === null) return;
+      tlCard.focus = true;
+      if (tlCardUp() && tlCard.mark === mark) return;
+      tlCardShow(mark);
+    };
+    const tlCardBlur = (e) => {
+      const mark = tlCardMarkOf(e.target);
+      if (mark === null) return;
+      tlCard.focus = false;
+      if (e.relatedTarget instanceof Node && tlCard.el !== null && tlCard.el.contains(e.relatedTarget)) return;
+      if (tlCard.mark === mark && !tlCard.pinned && !tlCard.onMark && !tlCard.onCard) tlCardHide();
+    };
+    // A click or Enter on an icon pins its card; a second click lets it go.
+    const tlCardPin = (mark) => {
+      if (tlCardUp() && tlCard.pinned && tlCard.mark === mark) tlCardHide();
+      else tlCardShow(mark, true);
+    };
+    // Drawn again, the card keeps to its mark's new self, or goes.
+    const tlCardAfterDraw = (viewEl) => {
+      if (!tlCardUp() || tlCard.mark === null || tlCard.mark.isConnected) return;
+      const again = Array.from(viewEl.querySelectorAll(TL_MARK_SELECTOR)).find((m) => tlMarkKeyOf(m) === tlCard.key);
+      if (again === undefined || !tlCardFills.has(again)) {
+        tlCardHide();
+        return;
+      }
+      tlCard.mark = again;
+      tlCardPlace(again);
+    };
+    // Escape first closes a card, then what it would close without one; a
+    // press elsewhere than the card and its mark closes it.
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Escape" || !tlCardUp()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        tlCardHide();
+      },
+      true,
+    );
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!tlCardUp()) return;
+        const t = e.target;
+        if (t instanceof Node && (tlCard.el.contains(t) || (tlCard.mark !== null && tlCard.mark.contains(t)))) return;
+        tlCardHide();
+      },
+      true,
+    );
+
+    // A run opens in Runs, a cycle in Workflow.
+    const tlOpenRun = (r) => {
+      tlCardHide();
+      selectWorkspaceTab("Runs");
+      return r;
+    };
+    const tlOpenCycle = (c) => {
+      tlCardHide();
+      selectWorkspaceTab("Workflow");
+      return c;
+    };
+    // What each kind of mark's card says.
+    const tlPlural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const tlCardOfRun = (r) => () => {
+      const f = L.timelineRunFacts(r);
+      const counted =
+        f.total === null ? "tests unknown" : f.failed === null ? `${f.total} tests, passes and failures unknown` : `${f.passed} passed, ${f.failed} failed of ${f.total}`;
+      return [
+        tlCardHead(tlCardAt(r.at), `${f.suite} run ${TL_OUTCOME_WORDS[f.outcome] ?? f.outcome}`),
+        tlCardLine(counted),
+        tlCardLine(f.lengthMs === null ? "length unknown" : `took ${L.timelineDurationWords(f.lengthMs)}`),
+        tlCardLine(`by ${f.agentId}`),
+        tlCardFaint(`${f.cycleId === null ? "cycle unknown" : `cycle ${f.cycleId}`} · ${f.cr ?? "CR unknown"}`),
+      ];
+    };
+    const tlCardOfSession = (s) => () => {
+      const f = L.timelineSessionFacts(s, [...tl.runs.values()], Date.now());
+      const cap = f.capUsd === null ? ", no cap" : ` of a ${fmtUsd(f.capUsd)} cap`;
+      return [
+        tlCardHead(`${f.role} session`, f.agentId),
+        tlCardLine(f.model ?? "model unknown"),
+        tlCardLine(`${tlCardAt(f.startedAt)} – ${f.endedAt === null ? "running" : tlCardAt(f.endedAt)}`),
+        tlCardLine(f.ended === "running" ? "still running" : `ended ${TL_STATE_WORDS[f.ended] ?? f.ended}`),
+        tlCardLine(`${tlCardCost(f.cost)}${cap}`),
+        tlCardLine(`${tlPlural(f.runs, "run", "runs")}, ${f.failed} failed`),
+        s.cr === undefined ? "" : tlCardFaint(`${s.cycleId === undefined ? "" : `cycle ${s.cycleId} · `}${s.cr}`),
+      ];
+    };
+    const tlCardOfState = (st) => () => {
+      const s = tl.sessions.get(st.session);
+      return [tlCardHead(tlCardAt(st.at), `state ${st.state}`), tlCardLine(s === undefined ? "session unknown" : `${s.role} session ${s.agentId}`)];
+    };
+    const tlCardOfEvent = (e) => () => [
+      tlCardHead(tlCardAt(e.at), e.type, e.cr ?? ""),
+      tlCardLine(typeof e.text === "string" && e.text !== "" ? e.text : "no words"),
+      tlCardFaint(e.reporter ?? "reporter unknown"),
+    ];
+    const tlCardOfGate = (g) => () => [tlCardHead(tlCardAt(g.at), `gate ${g.outcome}`, g.cr ?? ""), tlCardLine(g.cr === undefined ? "CR unknown" : `of ${g.cr}`)];
+    const tlCardOfCycle = (c) => () => [
+      tlCardHead(`cycle ${c.cycleId}`, c.kind),
+      tlCardLine(`of ${c.cr}`),
+      tlCardLine(`${tlCardAt(c.startedAt)} – ${c.endedAt === undefined ? "running" : tlCardAt(c.endedAt)}`),
+      tlCardFaint("a click opens it in Workflow"),
+    ];
+    const tlCardOfMerge = (m) => () => [tlCardHead(`${m.cr} merged`), tlCardLine(tlCardAt(m.at)), tlCardFaint(`commit ${m.commit ?? "unknown"}`)];
+    // A far CR's shape: the words its title gave, laid out.
+    const tlCardOfCrWork = (head, lines) => () => tlCardOfWords(head, ...lines);
+    // A party of a message, by address and project.
+    const tlPartyWords = (p) => `${p.address} (${p.project})`;
+    const tlCardOfMessage = (ref) => () => {
+      const held = [...tl.messages.values()];
+      const m = tl.messages.get(`${ref.store}:${ref.id}`);
+      if (m === undefined) return [tlCardHead("message"), tlCardLine("no longer held")];
+      const f = L.timelineMessageFacts(m, held);
+      const v = tlView.val;
+      const keys = new Map();
+      for (const p of [m.from, ...(m.recipients ?? [])]) {
+        if (p.external !== true && typeof p.projectKey === "string" && p.projectKey !== tl.projectKey && !keys.has(p.projectKey)) keys.set(p.projectKey, p);
+      }
+      const links = v === null ? [] : [...keys.entries()].map(([key, p]) => {
+        const pathname = `/p/${encodeURIComponent(key)}/timeline`;
+        const search = `?since=${Math.round(v.since)}&until=${Math.round(v.until)}`;
+        return tlCardLine(
+          a(
+            {
+              "data-testid": "timeline-card-project",
+              class: "app-tl-card-link",
+              href: `${pathname}${search}`,
+              onclick: (e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                tlCardHide();
+                navigate(pathname, search);
+              },
+            },
+            `${p.project}'s Timeline at this time ↗`,
+          ),
+        );
+      });
+      return [
+        tlCardHead(tlCardAt(f.at), "message"),
+        div({ "data-testid": "timeline-card-subject", class: "app-tl-card-line app-tl-card-subject" }, f.subject),
+        tlCardLine(`from ${tlPartyWords(f.from)}`),
+        tlCardLine(f.to.length === 0 ? "to nobody named" : `to ${f.to.map(tlPartyWords).join(", ")}`),
+        f.cc.length === 0 ? "" : tlCardLine(`copy to ${f.cc.map(tlPartyWords).join(", ")}`),
+        f.answers === null ? "" : tlCardLine(f.answers.subject === null ? "answers an earlier message" : `answers "${f.answers.subject}"`),
+        tlCardLine(f.answeredAt === null ? "no answer on record" : `first answered ${tlCardAt(f.answeredAt)}`),
+        ...links,
+        tlCardFaint("the board keeps no message's text"),
+      ];
+    };
+    const tlCardOfHandoff = (link) => () => {
+      const f = L.timelineHandoffFacts(link, [...tl.sessions.values()]);
+      const name = (id) => tlLaneName(tlLaneOf(id));
+      if (f.kind === "start") {
+        return [tlCardHead(tlCardAt(f.at), "start"), tlCardLine(`${name(f.who)} starts ${f.whom ?? "an agent unknown"}`), tlCardLine(`as ${f.role ?? "a role unknown"}`)];
+      }
+      return [
+        tlCardHead(tlCardAt(f.at), "report back"),
+        tlCardLine(`${f.who ?? "an agent unknown"} reports to ${name(f.whom)}`),
+        tlCardLine(`ended ${f.ended === null ? "unknown" : (TL_STATE_WORDS[f.ended] ?? f.ended)}`),
+        tlCardLine(f.lengthMs === null ? "length unknown" : `ran ${L.timelineDurationWords(f.lengthMs)}`),
+        tlCardLine(tlCardCost(f.cost)),
+      ];
+    };
+    const tlCardOfLinks = (g, folded) => () => {
+      const f = L.timelineLinkFacts(g);
+      const name = (id) => tlLinkLaneName(id, folded);
+      return [
+        tlCardHead(`${f.toCount} to ${name(f.to)}`, f.fromCount > 0 ? `${f.fromCount} to ${name(f.from)}` : ""),
+        tlCardLine(`${TL_LINK_KINDS_WORDS[f.kind] ?? f.kind}, ${tlCardAt(f.first)} – ${tlCardAt(f.last)}`),
+        div(
+          { class: "app-tl-card-items" },
+          f.items.map((i) =>
+            div(
+              { "data-testid": "timeline-card-item", "data-at": i.at, class: "app-tl-card-item" },
+              `${tlCardAt(i.at)} → ${name(i.to)}${i.subject === null ? "" : `: ${i.subject}`}`,
+            ),
+          ),
+        ),
+        tlCardFaint("a click on the arrow parts them"),
+      ];
+    };
+
+    // The events' icons, as the storyboard draws them: each on a 16 × 16
+    // ground, drawn with lines so that the shape alone tells the kind.
+    const TL_ICONS = {
+      "gate-failed": ["#f87171", ["M8 1.5 13.5 3.6V8c0 3.4-2.4 5.6-5.5 6.6C4.9 13.6 2.5 11.4 2.5 8V3.6Z", "M5.9 5.9 10.1 10.1M10.1 5.9 5.9 10.1"]],
+      question: ["#fbbf24", ["M2 2.5H14V11H7.5L4.5 14V11H2Z", "M6.3 5.5C6.3 3.8 9.7 3.9 9.7 5.7 9.7 6.9 8 6.8 8 8", "M8 9.3V9.5"]],
+      ruling: ["#ff7a1a", ["M6.2 2 10.8 6.6M4.6 3.6 9.2 8.2M5.4 2.8 8.2 0.9 12 4.7 10 7.4", "M8.5 6 14 12.6", "M1.5 14.5H9"]],
+      decision: ["#ff7a1a", ["M8 14.5V9L3.2 4.2M8 9 12.8 4.2", "M3 7.2V4H6.2M9.8 4H13V7.2"]],
+      "gate-passed": ["#4ade80", ["M8 1.5 13.5 3.6V8c0 3.4-2.4 5.6-5.5 6.6C4.9 13.6 2.5 11.4 2.5 8V3.6Z", "M5.4 8 7.3 9.9 10.7 6"]],
+      note: ["#94a3b8", ["M3.5 1.5H9.5L12.5 4.5V14.5H3.5Z", "M5.7 7H10.3M5.7 9.5H10.3M5.7 12H8.5"]],
+      other: ["#94a3b8", ["M4 14.5V2H12L10 5 12 8H4"]],
+    };
+    const TL_ICON_WORDS = {
+      "gate-failed": "gate failed",
+      question: "question asked",
+      ruling: "ruling",
+      decision: "decision",
+      "gate-passed": "gate passed",
+      note: "note",
+      other: "any other word",
+    };
+    const TL_ICON_PX = 16;
+    // A lane with events is one line of icons higher.
+    const TL_ICON_LINE_PX = 20;
+    const tlIconColour = (icon) => (TL_ICONS[icon] ?? TL_ICONS.other)[0];
+    const TimelineIcon = (icon, size = TL_ICON_PX) => {
+      const [colour, paths] = TL_ICONS[icon] ?? TL_ICONS.other;
+      return svg.svg(
+        {
+          class: "app-tl-icon-svg",
+          width: size,
+          height: size,
+          viewBox: "0 0 16 16",
+          fill: "none",
+          stroke: colour,
+          "stroke-width": "1.5",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "aria-hidden": "true",
+        },
+        paths.map((d) => svg.path({ d })),
+      );
+    };
+    // A flag's kind in a card: an event's type as it was given, a gate's outcome.
+    const tlFlagKind = (f) => (f.kind === "gate" ? `gate ${f.outcome}` : f.type);
+    const tlCardOfFlags = (group) => () => [
+      tlCardHead(`${group.flags.length} events`, `${tlCardAt(group.at)} – ${tlCardAt(group.last)}`),
+      div(
+        { class: "app-tl-card-items" },
+        group.flags.map((f) => {
+          const icon = L.timelineFlagIcon(f);
+          return div(
+            { "data-testid": "timeline-card-item", "data-at": f.at, "data-icon": icon, class: "app-tl-card-item app-tl-card-flag" },
+            TimelineIcon(icon, 12),
+            span({ class: "app-tl-card-flag-when", style: `color:${tlIconColour(icon)}` }, `${tlCardAt(f.at)} · ${tlFlagKind(f)}`),
+            f.kind === "event" && typeof f.text === "string" && f.text !== "" ? span({ class: "app-tl-card-flag-words" }, ` ${f.text}`) : "",
+          );
+        }),
+      ),
+      button(
+        {
+          "data-testid": "timeline-card-zoom",
+          class: "app-tl-card-zoom",
+          onclick: () => {
+            tlCardHide();
+            tlFitFlags(group);
+          },
+        },
+        "zoom in to part them",
+      ),
+    ];
+    // The view fitted to a joined icon's events, never under the closest zoom.
+    const tlFitFlags = (group) => {
+      const width = Math.max(L.TIMELINE_LEAST_MS, Math.round((group.last - group.at) * 2));
+      const since = Math.round((group.at + group.last) / 2 - width / 2);
+      tlView.val = { since, until: since + width };
+      timelineReadView();
+    };
+
     // A run: a tick under its session's line where it finished, its outcome
     // in words.
     const TimelineRunTick = (r, now, left, top) => {
       const words = `${r.kind} run ${TL_OUTCOME_WORDS[r.outcome] ?? r.outcome} at ${tlAt(r.at, now)}, ${r.agentId}`;
-      return span({
-        "data-testid": "timeline-run",
-        "data-run-id": r.id,
-        "data-at": r.at,
-        "data-kind": r.kind,
-        "data-outcome": r.outcome,
-        class: `app-tl-run app-tl-${r.outcome}`,
-        style: `left:${left}%;top:${top}px`,
-        title: words,
-        "aria-label": words,
-        role: "img",
-      });
+      return tlCardFor(
+        span({
+          "data-testid": "timeline-run",
+          "data-run-id": r.id,
+          "data-at": r.at,
+          "data-kind": r.kind,
+          "data-outcome": r.outcome,
+          class: `app-tl-run app-tl-${r.outcome}`,
+          style: `left:${left}%;top:${top}px`,
+          "aria-label": words,
+          role: "link",
+          onclick: () => tlOpenRun(r),
+        }),
+        tlCardOfRun(r),
+      );
     };
 
     // A point on a lane's line, centred on its time.
     const TimelinePoint = (attrs, cls, glyph, words, left, top) =>
-      span({ ...attrs, class: `app-tl-point ${cls}`, style: `left:${left}%;top:${top}px`, title: words, "aria-label": words, role: "img" }, glyph);
+      span({ ...attrs, class: `app-tl-point ${cls}`, style: `left:${left}%;top:${top}px`, "aria-label": words, role: "img" }, glyph);
 
     // By keyboard the view is one stop, a mark; the arrows walk the marks a
     // lane holds, in time order, and from lane to lane; a mark reached off
     // the view brings the view to it. A mark is known by its key, which
     // survives a redraw.
-    const TL_MARK_SELECTOR = ["timeline-session", "timeline-run", "timeline-state", "timeline-event", "timeline-link"]
+    const TL_MARK_SELECTOR = ["timeline-session", "timeline-run", "timeline-state", "timeline-event", "timeline-gate", "timeline-flags", "timeline-link", "timeline-cr-work"]
       .map((t) => `[data-testid="${t}"]`)
       .join(",");
     const tlStateKey = (session, at, st) => `${session}@${at}@${st}`;
@@ -9232,20 +9678,32 @@
       if (testid === "timeline-state") {
         return `${testid}|${tlStateKey(el.getAttribute("data-session-id"), el.getAttribute("data-at"), el.getAttribute("data-state"))}`;
       }
-      const id = el.getAttribute("data-session-id") ?? el.getAttribute("data-run-id") ?? el.getAttribute("data-event-id");
+      if (testid === "timeline-flags" || testid === "timeline-cr-work") {
+        const lane = el.closest('[data-testid="timeline-lane"]')?.getAttribute("data-lane") ?? "";
+        return testid === "timeline-flags" ? tlFlagsKey(lane, el.getAttribute("data-at")) : tlCrWorkKey(lane, el.getAttribute("data-cr"), el.getAttribute("data-start"));
+      }
+      const id = el.getAttribute("data-session-id") ?? el.getAttribute("data-run-id") ?? el.getAttribute("data-event-id") ?? el.getAttribute("data-gate-id");
       return `${testid}|${id}`;
     };
+    const tlFlagsKey = (lane, at) => `timeline-flags|${lane}|${at}`;
+    const tlCrWorkKey = (lane, cr, start) => `timeline-cr-work|${lane}|${cr}|${start}`;
     // The marks a lane holds, drawn or not, in time order.
+    // Far out, a far CR's work is walked by its shapes alone; the events by
+    // their icons as drawn.
     const tlLaneMarks = (laneId, now) => {
       const out = [];
+      const view = tlView.val;
+      const { far, works } = view === null ? { far: new Set(), works: [] } : tlFarOf(view, now);
+      const crOf = (sessionId) => tl.sessions.get(sessionId)?.cr;
       for (const s of tl.sessions.values()) {
-        if (s.lane === laneId) out.push({ key: `timeline-session|${s.id}`, at: s.startedAt, end: s.endedAt ?? now });
+        if (s.lane === laneId && !far.has(s.cr)) out.push({ key: `timeline-session|${s.id}`, at: s.startedAt, end: s.endedAt ?? now });
       }
-      for (const r of tl.runs.values()) if (r.lane === laneId) out.push({ key: `timeline-run|${r.id}`, at: r.at, end: r.at });
+      for (const r of tl.runs.values()) if (r.lane === laneId && !far.has(r.cr)) out.push({ key: `timeline-run|${r.id}`, at: r.at, end: r.at });
       for (const x of tl.states.values()) {
-        if (x.lane === laneId) out.push({ key: `timeline-state|${tlStateKey(x.session, x.at, x.state)}`, at: x.at, end: x.at });
+        if (x.lane === laneId && !far.has(crOf(x.session))) out.push({ key: `timeline-state|${tlStateKey(x.session, x.at, x.state)}`, at: x.at, end: x.at });
       }
-      for (const e of tl.events.values()) if (e.lane === laneId) out.push({ key: `timeline-event|${e.id}`, at: e.at, end: e.at });
+      for (const g of works) if (g.lane === laneId) out.push({ key: tlCrWorkKey(laneId, g.cr, g.startedAt), at: g.startedAt, end: g.endedAt });
+      for (const f of tl.flagMarks ?? []) if (f.lane === laneId) out.push({ key: f.key, at: f.at, end: f.at });
       for (const l of tl.linkMarks) if (l.lane === laneId) out.push({ key: l.key, at: l.at, end: l.end });
       return out.sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     };
@@ -9285,7 +9743,15 @@
       else if (e.key === "PageUp") scroll(-Math.round(width * 0.8));
       else if (e.key === "+" || e.key === "=") void timelineZoom("in");
       else if (e.key === "-" || e.key === "_" || e.key === "−") void timelineZoom("out");
-      else if (target !== null && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+      else if (e.key === "Enter" && target !== null) {
+        // Enter does what a click does: an icon pins its card, a far CR's
+        // shape fits the view to its CR, a run opens in Runs.
+        const testid = target.getAttribute("data-testid");
+        if (["timeline-event", "timeline-gate", "timeline-flags"].includes(testid)) tlCardPin(target);
+        else if (testid === "timeline-cr-work") void timelineFit({ kind: "cr", cr: target.getAttribute("data-cr") });
+        else if (testid === "timeline-run" && tl.runs.has(target.getAttribute("data-run-id"))) tlOpenRun(tl.runs.get(target.getAttribute("data-run-id")));
+        else return;
+      } else if (target !== null && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
         const now = Date.now();
         // A link is walked on its receiver's lane.
         const laneEl = target.closest('[data-testid="timeline-lane"]');
@@ -9386,13 +9852,12 @@
       const c0 = clip(g.startedAt);
       const c1 = Math.max(clip(g.endedAt), c0 + 1);
       const height = priced ? Math.max(8, Math.round((usd / Math.max(tallest, 0.01)) * 30)) : 22;
-      const words = `${g.cr}, ${tlLaneName(tlLaneOf(g.lane))}: ${tlAt(g.startedAt, now)} – ${tlAt(g.endedAt, now)}, ${
-        priced ? spend.costs.map(tlCostSaid).join(" · ") : "cost unknown"
-      }${priced && spend.unpriced > 0 ? ", some cost unknown" : ""}, ${g.runs} ${g.runs === 1 ? "run" : "runs"}${g.failed > 0 ? `, ${g.failed} failed` : ""}${Object.entries(
-        g.states ?? {},
-      )
-        .map(([st, n]) => `, ${n} ${st}`)
-        .join("")}`;
+      const laneName = tlLaneName(tlLaneOf(g.lane));
+      const costSaid = `${priced ? spend.costs.map(tlCostSaid).join(" · ") : "cost unknown"}${priced && spend.unpriced > 0 ? ", some cost unknown" : ""}`;
+      const runsSaid = `${g.runs} ${g.runs === 1 ? "run" : "runs"}${g.failed > 0 ? `, ${g.failed} failed` : ""}`;
+      const statesSaid = Object.entries(g.states ?? {}).map(([st, n]) => `${n} ${st}`);
+      const span_ = `${tlAt(g.startedAt, now)} – ${tlAt(g.endedAt, now)}`;
+      const words = `${g.cr}, ${laneName}: ${span_}, ${costSaid}, ${runsSaid}${statesSaid.map((s) => `, ${s}`).join("")}`;
       // Filled only while the role was at work: each stretch of it rises by
       // its share of the cost, and a pause between them is empty and level.
       const shapeMs = Math.max(1, g.endedAt - g.startedAt);
@@ -9409,15 +9874,17 @@
         const next = worked[i + 1];
         if (next !== undefined && (x(clip(next.since)) - x(clip(w.until))) * pxPerPct >= 1) pauses.push({ since: w.until, until: next.since, level: reached });
       });
-      return div(
+      const el = div(
         {
           "data-testid": "timeline-cr-work",
           "data-cr": g.cr,
           "data-start": g.startedAt,
           "data-end": g.endedAt,
           class: `app-tl-cr-work${priced ? "" : " app-tl-cr-work-unknown"}`,
-          title: words,
           "aria-label": words,
+          role: "button",
+          tabindex: "-1",
+          onclick: () => void timelineFit({ kind: "cr", cr: g.cr }),
           style: `left:${x(c0)}%;width:max(4px, ${x(c1) - x(c0)}%);top:${top}px`,
         },
         priced
@@ -9454,6 +9921,7 @@
           g.failed > 0 ? div({ "data-testid": "timeline-cr-work-failed", "data-count": g.failed, class: "app-tl-failed" }, `${g.failed} failed`) : "",
         ),
       );
+      return tlCardFor(el, tlCardOfCrWork([g.cr, laneName], [span_, costSaid, runsSaid, ...statesSaid, "a click fits the view to it"]));
     };
 
     // How many characters wide a shape's words stand.
@@ -9470,7 +9938,7 @@
       const result = L.timelineRunResultWords(r) ?? `${r.kind} run ${TL_OUTCOME_WORDS[r.outcome] ?? r.outcome}`;
       const length = L.timelineDurationWords(r.durationMs);
       const words = `${result}, ${length}, ${tlAt(start, now)} – ${tlAt(r.at, now)}, ${r.agentId}`;
-      return div(
+      const el = div(
         {
           "data-testid": "timeline-run",
           "data-run-id": r.id,
@@ -9481,22 +9949,48 @@
           "data-outcome": r.outcome,
           class: `app-tl-run-bar app-tl-${r.outcome}`,
           style: `left:${x(start)}%;width:${x(r.at) - x(start)}%;top:${top}px`,
-          title: words,
           "aria-label": words,
-          role: "img",
+          role: "link",
+          onclick: () => tlOpenRun(r),
         },
         div({ class: "app-tl-run-bar-words" }, div({ class: "app-tl-run-bar-result" }, result), div({ class: "app-tl-run-bar-length" }, length)),
       );
+      return tlCardFor(el, tlCardOfRun(r));
     };
 
-    // An event, or a gate's outcome, as a small flag with its words; the
-    // glyph is drawn by the style sheet, so a flag that says none draws no text.
-    const TimelineFlag = (attrs, cls, said, words, left, top) =>
-      div(
-        { ...attrs, class: `app-tl-flag ${cls}`, style: `left:${left}%;top:${top}px`, title: words, "aria-label": words, role: "img" },
-        span({ class: "app-tl-flag-glyph", "aria-hidden": "true" }),
-        said === "" ? "" : span({ class: "app-tl-flag-words" }, said),
+    // Events on one line above their lane: an icon alone for each, those too
+    // close to tell apart one icon with their number, the most pressing of
+    // them shown. A click or Enter pins its card.
+    const TimelineFlags = (group, now, left, top) => {
+      const one = group.flags.length === 1 ? group.flags[0] : null;
+      const words =
+        one !== null
+          ? `${tlFlagWords(one)}, at ${tlAt(one.at, now)}${one.cr === undefined ? "" : `, ${one.cr}`}`
+          : `${group.flags.length} events, ${tlAt(group.at, now)} – ${tlAt(group.last, now)}: ${TL_ICON_WORDS[group.icon]} the most pressing`;
+      const attrs =
+        one === null
+          ? { "data-testid": "timeline-flags", "data-at": group.at, "data-count": group.flags.length }
+          : one.kind === "gate"
+            ? { "data-testid": "timeline-gate", "data-gate-id": one.id, "data-at": one.at, "data-outcome": one.outcome }
+            : { "data-testid": "timeline-event", "data-event-id": one.id, "data-at": one.at };
+      const el = div(
+        {
+          ...attrs,
+          "data-icon": group.icon,
+          class: `app-tl-icon app-tl-icon-${group.icon}`,
+          style: `left:${left}%;top:${top}px`,
+          "aria-label": words,
+          role: "button",
+          tabindex: "-1",
+          onclick: (e) => tlCardPin(e.currentTarget),
+        },
+        TimelineIcon(group.icon),
+        one === null
+          ? span({ "data-testid": "timeline-flags-count", class: "app-tl-icon-count", style: `color:${tlIconColour(group.icon)}` }, String(group.flags.length))
+          : "",
       );
+      return tlCardFor(el, one === null ? tlCardOfFlags(group) : one.kind === "gate" ? tlCardOfGate(one) : tlCardOfEvent(one));
+    };
 
     // A link: an arrow from its sender's row to its receiver's, its head at
     // who received it and its foot at who sent it. A start is orange and
@@ -9603,7 +10097,8 @@
           },
           String(n),
         );
-      return div(
+      const card = joined ? tlCardOfLinks(g, folded) : first.kind === "message" ? tlCardOfMessage(first.message) : tlCardOfHandoff(first);
+      const el = div(
         {
           "data-testid": "timeline-link",
           "data-kind": g.kind,
@@ -9616,7 +10111,6 @@
           ...(first.message !== undefined ? { "data-message": `${first.message.store}:${first.message.id}`, "data-cc": String(first.cc === true) } : {}),
           class: `app-tl-link app-tl-link-${g.kind}${joined ? " app-tl-link-joined" : ""}`,
           style: `left:${left}px;top:${top}px;width:${width}px;height:${height}px`,
-          title: words,
           "aria-label": words,
           role: joined ? "button" : "img",
           tabindex: "-1",
@@ -9649,6 +10143,7 @@
         joined ? countAt(g.to, bx, neck, dir, atTo) : "",
         both ? countAt(g.from, ax, tail, -dir, atFrom) : "",
       );
+      return tlCardFor(el, card);
     };
 
     // The width the view was last drawn at, so the names above the lanes can
@@ -9663,7 +10158,7 @@
     // shape's words, a CR's name, a flag's, a lane's own word, a run's words
     // and a spend point's.
     const TL_WORDS =
-      ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-flag-words, .app-tl-word-text, .app-tl-run-bar-words, .app-tl-spend-point-words";
+      ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-icon, .app-tl-word-text, .app-tl-run-bar-words, .app-tl-spend-point-words";
     const TL_LINE_CLEAR_PX = 2;
     const tlCutLines = (viewEl) => {
       const lines = Array.from(viewEl.querySelectorAll(".app-tl-cycle, .app-tl-merge"));
@@ -9852,6 +10347,7 @@
       tlCutLines(viewEl);
       tlStatesGiveWay(viewEl);
       tlPlaceCounts(viewEl);
+      tlCardAfterDraw(viewEl);
       const width = viewEl.getBoundingClientRect().width;
       if (width > 0 && Math.abs(width - tlViewPx) > 2) {
         tlViewPx = width;
@@ -9916,7 +10412,6 @@
     };
 
     const TL_CLOSE_MS = 15 * 60_000;
-    const TL_FLAG_LINE_PX = 14;
     // A flag's words: a gate's outcome, or an event's kind, then what it said.
     const tlFlagWords = (f) =>
       f.kind === "gate" ? (f.outcome === "passed" ? "gate passed" : "gate failed") : typeof f.text === "string" && f.text !== "" ? `${f.type}: ${f.text}` : f.type;
@@ -9925,8 +10420,6 @@
     const TL_CLOSE_SPEND_PX = 40;
     const TL_FAR_GAP_PX = 92;
     const TL_NAME_LINE_PX = 18;
-    // A flag that says no words: its glyph alone.
-    const TL_FLAG_GLYPH_PX = 14;
 
     // ── The orange line ──────────────────────────────────────────────────
     const TL_LINE_LABEL_MOST_PX = 420;
@@ -10139,7 +10632,7 @@
       if (rest > 0) bodyParts.push([span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`)]);
       const body = tlLineParted(bodyParts);
       return div(
-        { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px` },
+        { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px`, hidden: tlCardUp() },
         div({ class: "app-tl-orange-head" }, head),
         body.length > 0 ? div({ class: "app-tl-orange-body" }, body) : "",
       );
@@ -10226,6 +10719,7 @@
       const labels = [];
       const rows = [];
       const draws = [];
+      tl.flagMarks = [];
       // A lane stands while something of it is on show, whatever the layers
       // say, or while it has a session in the scope picked; its words alone
       // keep it up never. The unknown agent's keeps its own rule above.
@@ -10283,31 +10777,17 @@
         const roomy = laneWorks.map((g) => ({ ...g, endedAt: Math.max(g.endedAt, g.startedAt + (tlCrWorkChars(g) * TL_CHAR_PX + 12) * msPerPx) }));
         const laid = L.timelineSessionRows([...nearSessions, ...roomy], now);
         const gap = laneWorks.length > 0 ? TL_FAR_GAP_PX : TL_LINE_GAP_PX;
-        // The flags on a lane, each on the first line where it lies over no
-        // other, the lines stacked above the spend, never over it.
-        const flags = (layers.events ? [...onLane(events, lane.id).map((e) => ({ ...e, kind: "event" })), ...onLane(gates, lane.id).map((g) => ({ ...g, kind: "gate" }))] : [])
-          .map((f) => {
-            // A flag's words stand right of its line, else left of it where
-            // they would leave the view at its right; too long for either
-            // side, it draws none and the cursor on it says them.
-            const left = pxOf(f.at);
-            const wide = (tlFlagWords(f).length + 2) * TL_CHAR_PX;
-            const fitsRight = left + wide <= tlViewPx;
-            const flip = !fitsRight && left - wide >= 0;
-            const quiet = !fitsRight && !flip;
-            if (quiet) return { f, flip, quiet, left, right: left + TL_FLAG_GLYPH_PX };
-            return { f, flip, quiet, left: flip ? left - wide : left, right: flip ? left : left + wide };
-          })
-          .sort((a, b) => a.left - b.left);
-        const flagLines = new Map(L.timelineNameLines(flags).map((line, i) => [flags[i].f, { line, flip: flags[i].flip, quiet: flags[i].quiet }]));
-        const flagSaid = (f) => (flagLines.get(f)?.quiet ? "" : tlFlagWords(f));
-        const flagRows = Math.max(0, ...[...flagLines.values()].map((l) => l.line + 1));
+        // The events on a lane, one line of icons above the spend, never over
+        // it: the lane is that one line higher while it holds any, however
+        // many, at every zoom.
+        const flags = layers.events ? [...onLane(events, lane.id).map((e) => ({ ...e, kind: "event" })), ...onLane(gates, lane.id).map((g) => ({ ...g, kind: "gate" }))] : [];
+        const flagGroups = L.timelineJoinFlags(flags, view, tlViewPx);
+        const holdsFlags = layers.events && ([...tl.events.values()].some((e) => e.lane === lane.id) || [...tl.gates.values()].some((g) => g.lane === lane.id));
         const spendAbove = (closeIn ? TL_CLOSE_SPEND_PX : TL_SPEND_PX) - 6;
-        const lineTop = flagRows > 0 ? Math.max(TL_LINE_TOP_PX, spendAbove + 2 + flagRows * TL_FLAG_LINE_PX) : TL_LINE_TOP_PX;
+        const lineTop = holdsFlags ? TL_LINE_TOP_PX + TL_ICON_LINE_PX : TL_LINE_TOP_PX;
         const baseOf = (row) => lineTop + row * gap;
         const height = lineTop + (laid.count - 1) * gap + (laneWorks.length > 0 ? TL_FAR_GAP_PX - 30 : closeIn ? TL_LINE_FOOT_PX : TL_LINE_FOOT_TICKS_PX);
-        const flagTop = (f) => baseOf(0) - spendAbove - 2 - ((flagLines.get(f)?.line ?? 0) + 1) * TL_FLAG_LINE_PX;
-        const flagClass = (f) => (flagLines.get(f)?.flip ? " app-tl-flag-flip" : "");
+        const iconTop = Math.max(0, baseOf(0) - spendAbove - 2 - TL_ICON_PX);
         const rowOf = (sessionId) => (sessionId === undefined ? 0 : (laid.rows.get(sessionId) ?? 0));
         // A link reaches its session's row; with none named, the row of the
         // lane's session at its time, else the first.
@@ -10379,7 +10859,7 @@
             const words = `${s.role} session ${s.agentId}: ${stateWords}, ${tlAt(s.startedAt, now)} – ${
               s.endedAt === undefined ? "now" : tlAt(s.endedAt, now)
             }${s.cr === undefined ? "" : `, ${s.cr}`}${priced ? "" : ", cost unknown"}`;
-            return div(
+            const sessionEl = div(
               {
                 "data-testid": "timeline-session",
                 "data-session-id": s.id,
@@ -10387,7 +10867,6 @@
                 ...(s.endedAt !== undefined ? { "data-end": s.endedAt } : {}),
                 "data-state": s.status,
                 class: `app-tl-session app-tl-session-${s.status}${layers.spend || !priced ? "" : " app-tl-session-flat"}`,
-                title: words,
                 "aria-label": words,
                 style: `left:${x(clip(s.startedAt))}%;width:${x(clip(end)) - x(clip(s.startedAt))}%;top:${baseOf(rowOf(s.id)) - 24}px`,
               },
@@ -10395,6 +10874,7 @@
                 ? ""
                 : span({ "data-testid": "timeline-spend-unknown", "data-session-id": s.id, class: "app-tl-spend-unknown app-tl-fit" }, span({ class: "app-tl-word-text" }, "cost unknown")),
             );
+            return tlCardFor(sessionEl, tlCardOfSession(s));
           });
         }
         if (layers.runs) {
@@ -10406,43 +10886,24 @@
         }
         for (const st of onLane(nearStates, lane.id)) {
           mark(() =>
-            TimelinePoint(
-              { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },
-              "app-tl-state",
-              "",
-              `state ${st.state} at ${tlAt(st.at, now)}`,
-              x(st.at),
-              baseOf(rowOf(st.session)) + 10,
+            tlCardFor(
+              TimelinePoint(
+                { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },
+                "app-tl-state",
+                "",
+                `state ${st.state} at ${tlAt(st.at, now)}`,
+                x(st.at),
+                baseOf(rowOf(st.session)) + 10,
+              ),
+              tlCardOfState(st),
             ),
           );
         }
-        if (layers.events) {
-          for (const e of flags.filter((x) => x.f.kind === "event").map((x) => x.f)) {
-            const said = tlFlagWords(e);
-            mark(() =>
-              TimelineFlag(
-                { "data-testid": "timeline-event", "data-event-id": e.id, "data-at": e.at },
-                `app-tl-event${flagClass(e)}`,
-                flagSaid(e),
-                `${said}, at ${tlAt(e.at, now)}${e.cr === undefined ? "" : `, ${e.cr}`}`,
-                x(e.at),
-                flagTop(e),
-              ),
-            );
-          }
-          for (const g of flags.filter((x) => x.f.kind === "gate").map((x) => x.f)) {
-            const said = tlFlagWords(g);
-            mark(() =>
-              TimelineFlag(
-                { "data-testid": "timeline-gate", "data-gate-id": g.id, "data-at": g.at, "data-outcome": g.outcome },
-                `app-tl-gate app-tl-${g.outcome}${flagClass(g)}`,
-                flagSaid(g),
-                `${said} at ${tlAt(g.at, now)}${g.cr === undefined ? "" : `, ${g.cr}`}`,
-                x(g.at),
-                flagTop(g),
-              ),
-            );
-          }
+        for (const group of flagGroups) {
+          const one = group.flags.length === 1 ? group.flags[0] : null;
+          const key = one === null ? tlFlagsKey(lane.id, group.at) : one.kind === "gate" ? `timeline-gate|${one.id}` : `timeline-event|${one.id}`;
+          tl.flagMarks.push({ key, lane: lane.id, at: group.at });
+          mark(() => TimelineFlags(group, now, x(group.at), iconTop), 2);
         }
       }
 
@@ -10486,32 +10947,46 @@
         } else if (n.kind === "cycle") {
           const c = n.c;
           named.push(
-            div(
-              {
-                "data-testid": "timeline-cycle",
-                "data-cycle-id": c.cycleId,
-                "data-start": c.startedAt,
-                ...(c.endedAt !== undefined ? { "data-end": c.endedAt } : {}),
-                class: "app-tl-cycle",
-                title: `cycle ${c.cycleId} (${c.kind}) of ${c.cr}: ${tlAt(c.startedAt, now)} – ${c.endedAt === undefined ? "now" : tlAt(c.endedAt, now)}`,
-                style: `left:${x(c.startedAt)}%;top:${lineTop}px`,
-              },
-              span({ class: "app-tl-cycle-tag" }, `${c.cycleId} ${c.kind}`),
+            tlCardFor(
+              div(
+                {
+                  "data-testid": "timeline-cycle",
+                  "data-cycle-id": c.cycleId,
+                  "data-start": c.startedAt,
+                  ...(c.endedAt !== undefined ? { "data-end": c.endedAt } : {}),
+                  class: "app-tl-cycle",
+                  "aria-label": `cycle ${c.cycleId} (${c.kind}) of ${c.cr}: ${tlAt(c.startedAt, now)} – ${c.endedAt === undefined ? "now" : tlAt(c.endedAt, now)}`,
+                  style: `left:${x(c.startedAt)}%;top:${lineTop}px`,
+                  role: "link",
+                  tabindex: "-1",
+                  onclick: () => tlOpenCycle(c),
+                  onkeydown: (e) => {
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    tlOpenCycle(c);
+                  },
+                },
+                span({ class: "app-tl-cycle-tag" }, `${c.cycleId} ${c.kind}`),
+              ),
+              tlCardOfCycle(c),
             ),
           );
         } else {
           const m = n.m;
           named.push(
-            div(
-              {
-                "data-testid": "timeline-merge",
-                "data-cr": m.cr,
-                "data-at": m.at,
-                class: `app-tl-merge${n.flip === true ? " app-tl-merge-flip" : ""}`,
-                title: `${m.cr} merged ${tlAt(m.at, now)}`,
-                style: `left:${x(m.at)}%;top:${n.quiet === true ? 22 : lineTop}px`,
-              },
-              n.quiet === true ? "" : span({ class: "app-tl-merge-tag" }, `✓ ${m.cr} merged`),
+            tlCardFor(
+              div(
+                {
+                  "data-testid": "timeline-merge",
+                  "data-cr": m.cr,
+                  "data-at": m.at,
+                  class: `app-tl-merge${n.flip === true ? " app-tl-merge-flip" : ""}`,
+                  "aria-label": `${m.cr} merged ${tlAt(m.at, now)}`,
+                  style: `left:${x(m.at)}%;top:${n.quiet === true ? 22 : lineTop}px`,
+                },
+                n.quiet === true ? "" : span({ class: "app-tl-merge-tag" }, `✓ ${m.cr} merged`),
+              ),
+              tlCardOfMerge(m),
             ),
           );
         }
@@ -10585,6 +11060,8 @@
           onpointerdown: tlPullFrom,
           onpointermove: tlLineHoverFrom,
           onpointerleave: tlLineLeave,
+          onpointerover: tlCardPointerOver,
+          onpointerout: tlCardPointerOut,
           onkeydown: tlOnKeydown,
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
@@ -10594,6 +11071,8 @@
         overlaysEl,
         TimelineLine(view),
       );
+      viewEl.addEventListener("focus", tlCardFocus, true);
+      viewEl.addEventListener("blur", tlCardBlur, true);
       for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
       // The lanes and their labels scroll in a room of their own; the axis
       // stands below it, in sight however tall the lanes. Drawn again, the
@@ -10755,6 +11234,13 @@
       { mark: "link-start", words: "starts an agent", shows: (o) => o.links.some((l) => l.kind === "start") },
       { mark: "link-report", words: "reports back", shows: (o) => o.links.some((l) => l.kind === "report") },
       { mark: "link-message", words: "message", shows: (o) => o.links.some((l) => l.kind === "message") },
+      // The events' icons on show, in their order of rank.
+      ...L.TIMELINE_FLAG_RANK.map((icon) => ({
+        mark: `flag-${icon}`,
+        words: TL_ICON_WORDS[icon],
+        icon,
+        shows: (o) => o.flags.some((f) => L.timelineFlagIcon(f) === icon),
+      })),
     ];
     const TimelineKey = () => {
       void tlRev.val;
@@ -10765,7 +11251,8 @@
       // A mark whose layer is off is not on show, and the key names it not;
       // nor a link the switches leave off, or one far out.
       const links = view === null ? [] : tlLinksOf(view, now).all.filter((l) => l.at >= view.since && l.at < view.until);
-      const onShow = held === null ? null : { ...held, runs: layers.runs ? held.runs : [], links };
+      const flags = held === null || !layers.events ? [] : [...held.events.map((e) => ({ ...e, kind: "event" })), ...held.gates.map((g) => ({ ...g, kind: "gate" }))];
+      const onShow = held === null ? null : { ...held, runs: layers.runs ? held.runs : [], links, flags };
       return div(
         { "data-testid": "timeline-key", class: "app-tl-key", "aria-label": "What the marks are" },
         onShow === null
@@ -10773,7 +11260,7 @@
           : TL_KEY.filter((k) => k.shows(onShow)).map((k) =>
               span(
                 { "data-testid": "timeline-key-item", "data-mark": k.mark, class: "app-tl-key-item" },
-                span({ class: `app-tl-key-glyph app-tl-key-${k.mark}`, "aria-hidden": "true" }),
+                k.icon !== undefined ? TimelineIcon(k.icon, 14) : span({ class: `app-tl-key-glyph app-tl-key-${k.mark}`, "aria-hidden": "true" }),
                 k.words,
               ),
             ),
