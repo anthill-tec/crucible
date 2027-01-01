@@ -18,6 +18,9 @@ seven walks run at once, each in a project of its own per state.
 - The walk reaches every command, on all seven clients; one more command,
   added to a client and named by no answer, fails it, naming the command and
   the client.
+- `goal` is reached where a CR names a goal nobody registered, its
+  registering line runs as printed, and no answer in a project without goals
+  names it.
 - Every command an answer names is one its client takes; a placeholder is
   never left where the answer holds the value.
 - No `help[]` line and no `error` tells its caller to call a server address,
@@ -56,6 +59,7 @@ from tests.client.command_walk import (
     CR,
     CYCLE_ACTIVE_STEPS,
     FRESH,
+    GOAL_NAMED,
     HOME_VERB,
     ORCHESTRATOR,
     ORCHESTRATOR_PLACEHOLDER,
@@ -65,6 +69,7 @@ from tests.client.command_walk import (
     RELEASE_TARGET,
     REPORTS,
     STOOD_IN,
+    WALK_GOAL,
     ClientWalk,
     WalkState,
     added_verb_environment,
@@ -418,6 +423,34 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         message = unreached_message(self.added)
         self.assertTrue(message.startswith(f"{ADDED_ON}: "), message)
         self.assertIn(ADDED_VERB, message)
+
+    # -- a goal, found only where one is named --------------------------------
+
+    def test_goal_is_reached_where_a_cr_names_a_goal_and_its_registering_runs_as_printed(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                self.assertIn("goal", sorted(walk.verbs), f"{stack} takes `goal`")
+                naming = [a for a in walk.answers if a.state == GOAL_NAMED and not a.stood_in
+                          and any(c.verb == "goal" for c in a.named)]
+                self.assertTrue(naming, f"{stack}: an answer in [{GOAL_NAMED}] names `goal`")
+                registering = [c for a in naming for c in a.named
+                               if c.verb == "goal" and "--promise" in c.words
+                               and WALK_GOAL in c.words]
+                self.assertTrue(registering, f"{stack}: a line registers {WALK_GOAL}: "
+                                + "\n".join(a.where() for a in naming))
+                ran = [a for a in walk.answers
+                       if a.state == GOAL_NAMED and a.called[:1] == ("goal",)]
+                self.assertTrue(ran, f"{stack}: the walk ran `goal` in [{GOAL_NAMED}]")
+                refused_goal = [a.where() for a in ran if a.axi.get("ok") is not True]
+                self.assertEqual(refused_goal, [], f"{stack}: each `goal` line ran as printed")
+
+    def test_a_project_without_goals_is_offered_no_goal_line(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                self.assertIn("goal", sorted(walk.verbs), f"{stack} takes `goal`")
+                offered = [f"`{c.text()}` in {a.where()}" for a in walk.answers
+                           if a.state != GOAL_NAMED for c in a.named if c.verb == "goal"]
+                self.assertEqual(offered, [], "\n".join(offered))
 
     # -- a line runs as it stands -------------------------------------------
 
