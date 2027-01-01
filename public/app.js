@@ -4318,6 +4318,18 @@
     }
     let railCollapsed =
       (RAIL_STATES.includes(storedRail) ? storedRail : "expanded") === "collapsed";
+    // The Timeline's own choice, under a key of its own: folded at first, by
+    // itself; opened there, open there from then on. Neither tab's choice
+    // moves the other's.
+    const TIMELINE_RAIL_KEY = "crucible.timeline.rail";
+    let storedTimelineRail = null;
+    try {
+      storedTimelineRail = window.localStorage.getItem(TIMELINE_RAIL_KEY);
+    } catch {
+      storedTimelineRail = null;
+    }
+    let timelineRailCollapsed = (RAIL_STATES.includes(storedTimelineRail) ? storedTimelineRail : "collapsed") === "collapsed";
+    const onTimelineRoute = () => state.route.page === "workspace" && state.route.timeline === true;
     const railCollapsedRev = van.state(0);
     // CR-CRU-018 DN decisions 3 + 9 — the VIEWPORT trigger of this SAME
     // collapse (one mechanism, two triggers). The band is read from the
@@ -4359,7 +4371,8 @@
     const isDesktopBand = () => desktopBand.val;
     const isRailCollapsed = () => {
       railCollapsedRev.val; // subscribe the enclosing binding to toggle flips
-      return isPhoneBand() ? !bandSheetOpen : railCollapsed;
+      if (isPhoneBand()) return !bandSheetOpen;
+      return onTimelineRoute() ? timelineRailCollapsed : railCollapsed;
     };
     const isBandSheetOpen = () => {
       railCollapsedRev.val;
@@ -4373,10 +4386,13 @@
         railCollapsedRev.val += 1;
         return;
       }
-      railCollapsed = !railCollapsed;
+      const timeline = onTimelineRoute();
+      if (timeline) timelineRailCollapsed = !timelineRailCollapsed;
+      else railCollapsed = !railCollapsed;
       railCollapsedRev.val += 1;
       try {
-        window.localStorage.setItem(RAIL_STORAGE_KEY, railCollapsed ? "collapsed" : "expanded");
+        if (timeline) window.localStorage.setItem(TIMELINE_RAIL_KEY, timelineRailCollapsed ? "collapsed" : "expanded");
+        else window.localStorage.setItem(RAIL_STORAGE_KEY, railCollapsed ? "collapsed" : "expanded");
       } catch {
         // A full or disabled store loses the preference, not the toggle.
       }
