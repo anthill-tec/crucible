@@ -492,11 +492,15 @@ class Answer:
 @dataclass
 class WalkState:
     """A state of the project: its name, who calls in it, and the setting-up
-    steps that put a fresh project there."""
+    steps that put a fresh project there. `follows_again` names the verbs
+    this state follows again, though an earlier state followed them, when an
+    answer followed in it names them: what they answer here, and nowhere
+    else, leads to a command of its own."""
 
     name: str
     identity: str
     steps: tuple
+    follows_again: tuple = ()
 
 
 def _register_orchestrator(walk, ctx):
@@ -583,7 +587,9 @@ WALK_STATES = (
     WalkState("nothing filed", ORCHESTRATOR, ()),
     WalkState("a release proposed", ORCHESTRATOR, (_register_orchestrator, _propose)),
     WalkState("a CR planned", ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr)),
-    WalkState(GOAL_NAMED, ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr_for_a_goal)),
+    # The queue there names `goal`: it is followed again, from the home view.
+    WalkState(GOAL_NAMED, ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr_for_a_goal),
+              follows_again=("queue",)),
     WalkState("a plan open", ORCHESTRATOR, _PLAN_OPEN),
     WalkState("a cycle active", ORCHESTRATOR, _CYCLE_ACTIVE),
     WalkState("a cycle active, the agent's own", AGENT, _CYCLE_ACTIVE + (_register_agent,)),
@@ -770,6 +776,8 @@ class ClientWalk:
         self.states = states
         self.answers = []
         self.followed = set()
+        # `(state, verb)` for each verb a state followed again (`follows_again`).
+        self.followed_again = set()
         self.pending = {}
         self.stood_in = dict(stood_in or {})
         self.stood_in_read = set()
@@ -986,6 +994,9 @@ class ClientWalk:
         # its success is what names what follows it.
         frontier = deque([*home.named, *self.pending.values()])
         tried = set()
+        # A verb this state follows again, once, when a followed answer of
+        # this state names it.
+        again = set(state.follows_again)
         while frontier:
             command = frontier.popleft()
             if command.verb == LAST_OF_A_STATE and any(
@@ -995,7 +1006,12 @@ class ClientWalk:
                 continue
             # A verb is followed until one of its lines is accepted; each line
             # of another shape is one more way to it.
-            if command.verb in self.followed or _shape(command.words) in tried \
+            if command.verb in again and "--help" not in command.words and any(
+                    command in a.named for a in self.answers
+                    if a.state == state.name and a.followed):
+                again.discard(command.verb)
+                self.followed_again.add((state.name, command.verb))
+            elif command.verb in self.followed or _shape(command.words) in tried \
                     or "--help" in command.words:
                 # `--help` reads the verb's help, never an envelope.
                 continue

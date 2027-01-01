@@ -430,6 +430,17 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         for stack, walk in self.walks.items():
             with self.subTest(client=stack):
                 self.assertIn("goal", sorted(walk.verbs), f"{stack} takes `goal`")
+                # The queue is followed again there because the home view,
+                # followed there, names it: printed lines alone lead to `goal`.
+                home = [a for a in walk.answers if a.state == GOAL_NAMED and a.followed
+                        and not a.called]
+                self.assertTrue(any(c.verb == "queue" for a in home for c in a.named),
+                                f"{stack}: the home view in [{GOAL_NAMED}] names `queue`")
+                self.assertIn((GOAL_NAMED, "queue"), walk.followed_again, stack)
+                self.assertTrue(any(a.followed and a.called[:1] == ("queue",)
+                                    and any(c.verb == "goal" for c in a.named)
+                                    for a in walk.answers if a.state == GOAL_NAMED),
+                                f"{stack}: the queue, followed in [{GOAL_NAMED}], names `goal`")
                 naming = [a for a in walk.answers if a.state == GOAL_NAMED and not a.stood_in
                           and any(c.verb == "goal" for c in a.named)]
                 self.assertTrue(naming, f"{stack}: an answer in [{GOAL_NAMED}] names `goal`")
@@ -685,7 +696,10 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                     if verb not in TODAY_HELP_LINES:
                         continue
                     count = len(help_lines(answer.axi))
-                    if count > TODAY_HELP_LINES[verb] + 2:
+                    # Where a CR names a goal, the queue and `cr-plan` gain
+                    # the line that leads to it.
+                    door = int(answer.state == GOAL_NAMED and verb in ("queue", "cr-plan"))
+                    if count > TODAY_HELP_LINES[verb] + 2 + door:
                         long.append(f"{count} lines, today {TODAY_HELP_LINES[verb]}: "
                                     f"{answer.where()}")
                 self.assertEqual(long, [], "\n".join(long))
