@@ -99,10 +99,17 @@ function foldedLabel(): HTMLElement {
   return label!;
 }
 
+/** A message's arrows: one for each lane it reaches, the one in copy apart; folded, one joined arrow. */
+function messageLinks(id: number): HTMLElement[] {
+  return all("timeline-link", timelinePane()).filter((l) => l.getAttribute("data-message") === `sandesh-store:${id}`);
+}
+
+/** A message's arrow to whom it is sent: its only one, or of two the one not in copy. */
 function messageLink(id: number): HTMLElement {
-  const found = all("timeline-link", timelinePane()).filter((l) => l.getAttribute("data-message") === `sandesh-store:${id}`);
-  expect(found, `message ${id} is one arrow`).toHaveLength(1);
-  return found[0]!;
+  const found = messageLinks(id);
+  const sent = found.length === 2 ? found.filter((l) => l.getAttribute("data-cc") === "false") : found;
+  expect(sent, `message ${id} is one arrow to whom it is sent`).toHaveLength(1);
+  return sent[0]!;
 }
 
 describe("text from outside stands isolated beside the page's own words", () => {
@@ -154,9 +161,26 @@ describe("text from outside stands isolated beside the page's own words", () => 
     expectIsolatedInText(card(), FAR_ADDRESS, "message 401's card, from");
     expectIsolatedInText(card(), FAR_PROJECT, "message 401's card, from");
 
-    await focusOn(messageLink(402));
-    expectIsolatedInText(card(), BOARD_ADDRESS, "message 402's card, to");
-    expectIsolatedInText(card(), BOARD_PROJECT, "message 402's card, to");
+    // Folded, message 402's arrow to this board's project and its copy to
+    // Genesis join into one arrow to the other projects' lane: its card lists
+    // the subjects, each isolated.
+    const joined = messageLinks(402);
+    expect(joined, "folded, message 402 is one joined arrow").toHaveLength(1);
+    await focusOn(joined[0]!);
+    expectIsolatedInText(card(), "plain words", "the joined arrows' card, its list of subjects");
+
+    // Opened, each of its two arrows is a message's own, its card naming
+    // every address and project.
+    const fold = all("timeline-projects-fold", timelinePane())[0]!;
+    await actThenSettle(() => fold.click());
+    const both = messageLinks(402);
+    expect(both.map((l) => l.getAttribute("data-cc")).sort(), "opened, message 402 is two arrows, one in copy").toEqual(["false", "true"]);
+    for (const link of both) {
+      const which = link.getAttribute("data-cc") === "true" ? "in copy" : "to";
+      await focusOn(link);
+      expectIsolatedInText(card(), BOARD_ADDRESS, `message 402's card, its arrow ${which}`);
+      expectIsolatedInText(card(), BOARD_PROJECT, `message 402's card, its arrow ${which}`);
+    }
 
     await focusOn(messageLink(404));
     expectIsolatedInText(card(), FAR_ADDRESS, "message 404's card, to");
