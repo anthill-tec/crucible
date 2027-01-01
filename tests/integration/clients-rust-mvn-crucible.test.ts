@@ -76,7 +76,6 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../../src/server.ts";
-import { hints } from "../../src/hints.ts";
 import { decode } from "@toon-format/toon";
 import { declareClientBoard, projectDirFromArgs } from "../helpers/client-board.ts";
 
