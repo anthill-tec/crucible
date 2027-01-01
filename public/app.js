@@ -10623,7 +10623,10 @@
     };
 
     const tlLineStyle = (p) => (p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:0`);
-    const tlHandleStyle = (p) => (p < 0 || p > 1 ? "visibility:hidden" : `left:${p * 100}%`);
+    // The handle stands whole at either end of the view: within its half
+    // width of each, where the line it holds is at the very edge.
+    const tlHandleStyle = (p) => (p < 0 || p > 1 ? "visibility:hidden" : `left:clamp(${TL_HANDLE_HALF_PX}px, ${p * 100}%, calc(100% - ${TL_HANDLE_HALF_PX}px))`);
+    const TL_HANDLE_HALF_PX = 11;
     // The line and its handle painted in the same task that moves them, the
     // label and the row with the page's next update.
     // Their one writer, so no binding's memory of a place it drew is stale.
@@ -10719,8 +10722,12 @@
           } else {
             const runs = [...tl.runs.values()].filter((r) => r.lane === lane.id);
             const word = words === null ? null : L.timelineLaneWordAt(laneHeld, words, at, now, runs);
-            const quiet = lane.kind === "unknown" ? "runs only" : "—";
-            text = `${tlLaneName(lane)} ${word === "idle" ? "idle" : (TL_LANE_WORDS[word] ?? quiet)}`;
+            // The unknown agent's lane, of runs alone, says so within the scope.
+            const within = words !== null && at >= words.first && at <= words.last;
+            const said = word === "idle" ? "idle" : (TL_LANE_WORDS[word] ?? (lane.kind === "unknown" && within ? "runs only" : null));
+            // A lane with nothing to say at the line's moment is left out.
+            if (said === null) continue;
+            text = `${tlLaneName(lane)} ${said}`;
           }
           items.push({ text, el: () => span({ "data-testid": "timeline-line-lane", "data-lane": lane.id }, text) });
         }
