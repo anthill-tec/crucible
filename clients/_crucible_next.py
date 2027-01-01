@@ -706,22 +706,21 @@ def queue_goal_lines(rows):
                                       for r in rows or []) else []
 
 
-def cr_plan_goal_lines(project_key, goal):
+def cr_plan_goal_lines(get, project_key, goal):
     """`cr-plan`'s door, for the `goal` it declared: its registering, when
-    one bounded read (no part of the call) says nobody registered it; none
-    when it is registered or the read was not answered."""
+    one bounded read through the client's own `get` (no part of the call)
+    says nobody registered it; none when it is registered or the read was
+    not answered."""
     if _core is None or not isinstance(goal, str) or not goal or not project_key:
         return []
-    try:
-        base = _core.resolve_base_url()
-    except (_core.BoardUndeclared, OSError, ValueError):
-        return []
-    answer = _core._CALLER._get(base, _core.goal_path(project_key, goal),
-                                _core.PREFLIGHT_TIMEOUT_S)
-    held = (answer or {}).get("goal")
+    with _core.unrecorded_requests():
+        answer = get(_core.goal_path(project_key, goal),
+                     timeout=_core.PREFLIGHT_TIMEOUT_S) or {}
+    held = answer.get("goal") if answer.get("ok") is True else None
     if not isinstance(held, dict) or held.get("promise") is not None:
         return []
     return [goal_registering_line(goal)]
+
 
 #: What the board needs of a verb that its parser does not require:
 #: `{verb: ((the flags, any one of which will do), the value a line gives)}`.

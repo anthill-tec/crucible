@@ -6366,7 +6366,7 @@ def cmd_cr_plan(args, project_dir, ops):
               "totalCount": 1,
               "help": [f"wave-sequence --release {release} "
                        f"--wave {wave} --crs <a,b,c>", "queue",
-                       *_NEXT.cr_plan_goal_lines(ops.project_key(project_dir),
+                       *_NEXT.cr_plan_goal_lines(ops.get, ops.project_key(project_dir),
                                                  declared.get("goal"))]},
              context, resp.get("warnings") or [],
              f"cr-plan: ok=True cr={args.cr} release={release} "
