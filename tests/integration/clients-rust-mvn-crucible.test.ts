@@ -637,7 +637,9 @@ describe("clients/rust-crucible.py — a key no project holds is refused by ever
     // The TOP-LEVEL help[] is REPLACED by the board's own hint, not merely
     // echoed somewhere inside the raw HTTP error body.
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent r-unknown-key --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await getAgentIds(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -664,7 +666,9 @@ describe("clients/rust-crucible.py — a key no project holds is refused by ever
     expect(res.code).not.toBe(0);
     expect(res.stdout).toContain(`unknown project: ${UNKNOWN_PROJECT_KEY}`);
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent r-unknown-key-test --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await nonLifecycleEvents(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -1374,7 +1378,9 @@ describe("clients/mvn-crucible.py — a key no project holds is refused by every
     // The TOP-LEVEL help[] is REPLACED by the board's own hint, not merely
     // echoed somewhere inside the raw HTTP error body.
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent m-unknown-key --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await getAgentIds(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -1401,7 +1407,9 @@ describe("clients/mvn-crucible.py — a key no project holds is refused by every
     expect(res.code).not.toBe(0);
     expect(res.stdout).toContain(`unknown project: ${UNKNOWN_PROJECT_KEY}`);
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent m-unknown-key-test --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await nonLifecycleEvents(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);

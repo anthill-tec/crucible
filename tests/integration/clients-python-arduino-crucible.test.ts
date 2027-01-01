@@ -681,7 +681,9 @@ describe("clients/python-crucible.py — a key no project holds is refused by ev
     // raw HTTP error body (which already carries it verbatim and would make a
     // bare substring check pass before the fix lands).
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent p-unknown-key --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await getAgentIds(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -712,7 +714,9 @@ describe("clients/python-crucible.py — a key no project holds is refused by ev
     expect(res.code).not.toBe(0);
     expect(res.stdout).toContain(`unknown project: ${UNKNOWN_PROJECT_KEY}`);
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent p-unknown-key-test --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await nonLifecycleEvents(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -1330,7 +1334,9 @@ describe("clients/arduino-crucible.py — a key no project holds is refused by e
     expect(res.code).not.toBe(0);
     expect(res.stdout).toContain(`unknown project: ${UNKNOWN_PROJECT_KEY}`);
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent a-unknown-key --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await getAgentIds(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
@@ -1358,7 +1364,9 @@ describe("clients/arduino-crucible.py — a key no project holds is refused by e
     expect(res.code).not.toBe(0);
     expect(res.stdout).toContain(`unknown project: ${UNKNOWN_PROJECT_KEY}`);
     const envelope = decode(res.stdout) as { axi: { help: string[] } };
-    expect(envelope.axi.help).toEqual(hints.unknownProject);
+    expect(envelope.axi.help).toEqual([
+      "project-create --project-dir <dir> --name <name> --token <token> --agent a-unknown-key-test --write-env — the project on the board, by its token",
+    ]);
     expect(res.stdout).toContain(envPath);
     expect(await listProjectKeys(baseUrl)).toEqual(before);
     expect(await nonLifecycleEvents(baseUrl, UNKNOWN_PROJECT_KEY)).toEqual([]);
