@@ -3369,8 +3369,19 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
 }
+/* Room from top to bottom: the pane is as tall as its scroller, so the scope
+   bar, the switches, the axis, the orange line's row and the slider stay in
+   sight while the lanes scroll between them. On a window too low for the
+   lanes' least room the parts stand past the pane's foot, and the scroller
+   scrolls the pane as a whole. */
+.app-pane-content:has(> .app-tl) { display: flex; flex-direction: column; }
+.app-tl > .app-tl-bar,
+.app-tl > .app-tl-orange-row,
+.app-tl > .app-tl-strip { flex: none; }
 .app-tl-bar {
   display: flex;
   flex-wrap: wrap;
@@ -3390,8 +3401,27 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-summary { color: var(--ink-faint); font: 11px var(--mono); }
 /* The top row never wraps: the chips, now →, −, + and fit keep it, and only
    the summary, which takes the room between them, wraps onto more lines. */
-.app-tl-bar-top { flex-wrap: nowrap; align-items: flex-start; }
+.app-tl-bar-top { flex-wrap: nowrap; align-items: flex-start; position: relative; }
 .app-tl-bar-top > .app-indices-scope { flex: none; }
+/* An open chip's list lies over the chart, under its chip and below the
+   whole bar, above all of the tab, whole within the window and scrolling
+   inside itself when long: it takes no room in the bar, so the summary and
+   the chart keep their places, and it never reaches the summary. */
+.app-tl-bar-top > .app-indices-scope > .app-indices-options {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 12px;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 48px));
+  max-height: min(320px, calc(100vh - 160px));
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
 .app-tl-bar-top > .app-tl-bar-end { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; align-items: flex-start; justify-content: flex-end; }
 .app-tl-bar-top .app-tl-bar-end > * { flex: none; }
 .app-tl-bar-top .app-tl-bar-end > .app-tl-summary { flex: 0 1 auto; min-width: 0; padding-top: 3px; line-height: 15px; text-align: right; }
@@ -3407,11 +3437,32 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-key-run-cancelled { background: var(--ink-dim); }
 .app-tl-key-state { width: 8px; height: 8px; background: var(--heat); transform: rotate(45deg); margin: 0 2px; }
 
-.app-tl-chart {
-  display: flex;
+.app-tl-chart { display: contents; }
+/* The lanes' room: the labels and the view, scrolling up and down together,
+   never lower than 160 px. Its scroll bar's gutter is kept, and the foot and
+   the axis keep one as wide, so all three stand as wide as the view. */
+.app-tl-room {
+  flex: 0 1 auto;
+  order: 0;
   min-width: 0;
-  padding: 4px 0 6px;
+  min-height: 160px;
+  padding-top: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
+/* The labels and the view side by side, as tall as the taller of them. */
+.app-tl-room-body { display: flex; min-width: 0; }
+.app-tl-axis-row {
+  display: flex;
+  flex: none;
+  order: 2;
+  padding-bottom: 6px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.app-tl-axis-gap { flex: 0 0 216px; }
+.app-tl-axis-row > .app-tl-axis { flex: 1 1 auto; min-width: 0; }
 .app-tl-labels {
   flex: 0 0 216px;
   width: 216px;
@@ -3434,7 +3485,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
+  /* Clipped, not a scroller of its own, so its pinned label holds to the
+     lanes' room as it scrolls. */
+  overflow: clip;
   overscroll-behavior-x: contain;
 }
 .app-tl-lane { position: relative; box-sizing: border-box; }
@@ -3454,13 +3507,12 @@ button.app-run-coverage:hover { color: var(--ink); }
   font: 12px var(--mono);
   color: var(--ink-dim);
   white-space: nowrap;
-  z-index: 1;
 }
 .app-tl-word-faint { opacity: 0.55; }
 /* After a lane's last session: a word wider than its stretch runs on past the
    scope's end, never back over the session's spend. */
 .app-tl-word-after { justify-content: safe center; }
-.app-tl-spend { position: absolute; height: 30px; z-index: 0; pointer-events: none; }
+.app-tl-spend { position: absolute; height: 30px; pointer-events: none; }
 .app-tl-spend svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .app-tl-spend-area { stroke: var(--pass); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .app-tl-spend-stop-top { stop-color: rgba(74, 222, 128, 0.35); }
@@ -3475,7 +3527,6 @@ button.app-run-coverage:hover { color: var(--ink); }
   box-sizing: border-box;
   height: 30px;
   min-width: 2px;
-  z-index: 2;
 }
 .app-tl-spend-unknown {
   position: absolute;
@@ -3532,7 +3583,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-tick-day { color: var(--ink-faint); }
 .app-tl-tick-clock { color: var(--ink-dim); }
 
-.app-tl-overlays { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 4; }
+.app-tl-overlays { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; z-index: 4; }
 .app-tl-cycle,
 .app-tl-merge {
   position: absolute;
@@ -3684,6 +3735,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-tl-spend-point-words {
   position: absolute;
+  z-index: 3;
   bottom: 6px;
   left: 50%;
   transform: translateX(-50%);
@@ -3718,6 +3770,198 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-tl-before > .app-tl-word-text { white-space: nowrap; }
 .app-tl-view { cursor: grab; }
+
+/* The orange line: over the lanes, taking no pointer; its label at the
+   chart's upper part beside it; its handle over the axis at its foot. */
+.app-tl-chart-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+/* The room's least height, the handle's foot and the axis. */
+.app-tl-chart-wrap:has(.app-tl-room) { min-height: 234px; }
+/* The handle's foot: between the lanes and the axis's words. */
+.app-tl-orange-foot {
+  display: flex;
+  flex: none;
+  order: 1;
+  height: 20px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.app-tl-orange-track { position: relative; flex: 1 1 auto; min-width: 0; }
+/* The label's holder: at the top of the lanes in sight. */
+.app-tl-orange-pin { position: sticky; top: 0; height: 0; z-index: 7; }
+.app-tl-orange {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--heat);
+  pointer-events: none;
+  z-index: 6;
+}
+.app-tl-orange-label {
+  position: absolute;
+  top: 40px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid var(--ember-dim);
+  border-radius: 4px;
+  background: rgba(21, 24, 29, 0.94);
+  color: var(--ink-dim);
+  font: 11px/16px var(--mono);
+  pointer-events: none;
+  z-index: 7;
+  overflow: hidden;
+}
+.app-tl-orange-head { color: var(--heat); }
+.app-tl-orange-head > span,
+.app-tl-orange-item { white-space: nowrap; }
+.app-tl-orange-head .app-session-faint { color: inherit; }
+.app-tl-orange-body { overflow: hidden; max-height: 32px; }
+/* A mark's card: the look of the orange line's label, beside its mark, a
+   little point towards it; at most 420 px wide and half the window high,
+   then it scrolls inside. */
+.app-tl-card {
+  position: fixed;
+  z-index: 40;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 420px;
+  border: 1px solid var(--ember-dim);
+  border-radius: 4px;
+  background: rgba(21, 24, 29, 0.94);
+  color: var(--ink-dim);
+  font: 11px/16px var(--mono);
+  user-select: text;
+}
+.app-tl-card[hidden] { display: none; }
+.app-tl-card-body {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+/* The point: a small square turned half out of the card's edge. */
+.app-tl-card::before {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: rgb(21, 24, 29);
+  border: 1px solid var(--ember-dim);
+  pointer-events: none;
+}
+.app-tl-card[data-side="above"]::before { bottom: -5px; left: calc(var(--tl-card-point, 16px) - 5px); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+.app-tl-card[data-side="below"]::before { top: -5px; left: calc(var(--tl-card-point, 16px) - 5px); border-width: 1px 0 0 1px; transform: rotate(45deg); }
+.app-tl-card[data-side="right"]::before { left: -5px; top: calc(var(--tl-card-point, 16px) - 5px); border-width: 0 0 1px 1px; transform: rotate(45deg); }
+.app-tl-card[data-side="left"]::before { right: -5px; top: calc(var(--tl-card-point, 16px) - 5px); border-width: 1px 1px 0 0; transform: rotate(45deg); }
+.app-tl-card-head { color: var(--heat); }
+.app-tl-card-line { color: var(--ink-dim); }
+.app-tl-card-faint { color: var(--ink-faint); }
+.app-tl-card-subject { white-space: pre-wrap; }
+.app-tl-card-items { margin: 2px 0; }
+.app-tl-card-item { padding: 1px 0; }
+.app-tl-card-flag > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.app-tl-card-link { color: var(--heat); }
+/* ← timeline, on the page a run or a cycle was opened on from it. */
+.app-tl-back { align-self: flex-start; width: fit-content; margin: 0 0 8px; }
+.app-tl-card-zoom {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--heat);
+  font: inherit;
+  cursor: pointer;
+}
+/* An event's icon on its lane's one line; joined, its number beside it. */
+.app-tl-icon {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 14px;
+  transform: translateX(-7px);
+  font: 10px/14px var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 3;
+}
+.app-tl-icon > svg { display: block; flex: none; }
+.app-tl-key-item > .app-tl-icon-svg { flex: none; }
+.app-tl-orange-handle {
+  position: absolute;
+  top: 3px;
+  z-index: 8;
+  width: 22px;
+  height: 14px;
+  margin-left: -11px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--heat);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.app-tl-orange-handle:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* The line off the view: its handle waits, paler, at the nearer end. */
+.app-tl-orange-handle[data-off="true"] { opacity: 0.55; }
+.app-tl-orange-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.app-tl-orange-grip > span { width: 1px; height: 6px; background: var(--bg); }
+.app-tl-dragging, .app-tl-dragging * { user-select: none; -webkit-user-select: none; cursor: ew-resize; }
+.app-tl-orange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font: 11px var(--mono);
+}
+.app-tl-orange-row-word { flex: 0 0 auto; color: var(--heat); margin-right: 4px; }
+.app-tl-orange-group {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.app-tl-orange-arrow {
+  border: 0;
+  padding: 0 7px;
+  background: none;
+  color: var(--ink-dim);
+  font: 14px/1 var(--mono);
+  cursor: pointer;
+}
+.app-tl-orange-arrow[disabled] { opacity: 0.35; cursor: default; }
+.app-tl-orange-box {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--ink);
+  font: 11px var(--mono);
+  text-align: center;
+  color-scheme: dark;
+}
+.app-tl-orange-hour, .app-tl-orange-minute { width: 34px; }
 
 /* The strip under the chart: the first day on record to now. */
 .app-tl-strip {
@@ -3790,3 +4034,77 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-tl-flag-flip { flex-direction: row-reverse; transform: translateX(-100%); }
 .app-tl-before > .app-tl-word-text { white-space: normal; padding: 0 3px; }
+
+/* The links: over the lanes' boxes (which set no layer of their own) and
+   under every word (each word its own layer above them), under the runs,
+   the marks and the flags. Only the line and the head take the pointer. */
+.app-tl-word-text { position: relative; z-index: 3; }
+.app-tl-lanes { position: relative; }
+.app-tl-links { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; }
+.app-tl-link { position: absolute; pointer-events: none; outline: none; }
+.app-tl-link:focus-visible { outline: 1px solid var(--ink-dim); outline-offset: 1px; border-radius: 3px; }
+.app-tl-link-svg { display: block; overflow: visible; }
+.app-tl-link-hit { fill: none; stroke: transparent; stroke-width: 7; pointer-events: stroke; }
+.app-tl-link-line { fill: none; stroke-width: 1.5; pointer-events: none; }
+.app-tl-link-foot { pointer-events: none; }
+.app-tl-link-head { pointer-events: all; }
+.app-tl-link-joined .app-tl-link-hit,
+.app-tl-link-joined .app-tl-link-head { cursor: pointer; }
+.app-tl-link-start { --tl-link: #f5a524; }
+.app-tl-link-report { --tl-link: #5b9ef5; }
+.app-tl-link-message { --tl-link: #b48cf2; }
+.app-tl-link-line { stroke: var(--tl-link); }
+.app-tl-link-report .app-tl-link-line { stroke-dasharray: 5 3; }
+.app-tl-link-message .app-tl-link-line { stroke-dasharray: 1.5 3; stroke-linecap: round; }
+.app-tl-link-head,
+.app-tl-link-foot { fill: var(--tl-link); }
+.app-tl-link-count {
+  position: absolute;
+  height: 16px;
+  padding: 0 3px;
+  font: 11px/16px var(--mono);
+  color: var(--tl-link);
+  background: var(--bg);
+  white-space: nowrap;
+  /* Over every arrow of the links' layer, never under another's line or head. */
+  z-index: 1;
+  /* The number is the joined arrow's own: a click on it opens them too. */
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* The key's lines, one for each kind of link on show. */
+.app-tl-key-link-start,
+.app-tl-key-link-report,
+.app-tl-key-link-message { position: relative; width: 22px; height: 0; border-top: 1.5px solid; margin-right: 6px; }
+.app-tl-key-link-start { border-top-color: #f5a524; color: #f5a524; }
+.app-tl-key-link-report { border-top: 1.5px dashed #5b9ef5; color: #5b9ef5; }
+.app-tl-key-link-message { border-top: 1.5px dotted #b48cf2; color: #b48cf2; }
+.app-tl-key-link-start::after,
+.app-tl-key-link-report::after,
+.app-tl-key-link-message::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: -4.75px;
+  border-left: 6px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+}
+/* The lanes of other projects, their names, and the fold of more than two. */
+.app-tl-switches-set { display: contents; }
+.app-tl-label-project .app-tl-label-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-tl-project-name { display: inline-flex; gap: 6px; max-width: 100%; min-width: 0; }
+.app-tl-project-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.app-tl-project-link { color: #b48cf2; text-decoration: underline; text-underline-offset: 2px; }
+.app-tl-project-far { color: var(--ink-faint); cursor: default; }
+.app-tl-project-names { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-tl-project-head { height: 20px; margin-top: -6px; }
+.app-tl-fold {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: 12px/16px var(--mono);
+  color: var(--ember);
+  cursor: pointer;
+}
+.app-tl-fold-mark { display: inline-block; width: 16px; font-size: 15px; line-height: 16px; }

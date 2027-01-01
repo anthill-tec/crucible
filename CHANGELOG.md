@@ -101,9 +101,58 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - The lines that offer `abort` (after `checkpoint`, `stop`, and in the board's lane refusal) and `cycle-skip` name
     `--reason`, `--cause` and `--spec-ref`, which the command requires, so they run as they stand.
   - Writes keep having no time bound: a board that takes a write and never answers holds the client.
+- **A click the page gives itself right after a pull of the Timeline is no longer lost** (CR-CRU-338). A pull still
+  swallows the click its own release makes.
+- **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
+  (CR-CRU-338). A tab left open now says at each moment what a freshly opened tab says. When an agent's time to be
+  lost comes, the page asks the board once, for the stretch about now and the scope's extent, and the board's answer
+  decides: an agent still at work stays running, and a read that fails ends nobody. Between those moments nothing is
+  read. A fitted scope stays fitted: it follows now while its records reach now, and stands at their extent once they
+  don't. Far out, a CR is drawn as a whole by all its records (runs,
+  cycles and state changes too, not its sessions alone), so a CR built before sessions were kept is one shape per role
+  that ran for it, of unknown cost; a shape's card sums its states. A lane stands while something of it is on show or it
+  has a session in the scope picked, and a lane with no session says `cost unknown`. The CR, wave and release lists
+  open over the chart, below the bar, and no longer move or cover the summary. A state's mark moves aside from a word
+  of the chart, within its lane.
+
+### Added
+
+- **The Timeline tab shows who handed work to whom** (CR-CRU-338). An arrow goes from whoever started an agent, reported
+  back or sent a message to whoever received it: a start orange and solid, a report blue and dashed, a message purple and
+  dotted. Arrows of one kind between the same two lanes that stand less than 14 px apart are one arrow with its number;
+  both ways, it has a head and a number at each end. A click on it zooms until they part. Messages with other projects
+  stand on lanes of their own, under the orchestrators; more than two fold into one lane, which opens with a click. A
+  project of this board links to its Timeline. Two switches, `agent links` (off at first) and `other projects` (on at
+  first), follow `events`. The timeline's answer gives each message what it answers and when it was answered. The store
+  moves to schema version 37 on its first start, by itself; the step adds an index and changes no row.
+- **Every mark on the Timeline has a card** (CR-CRU-338). Resting the pointer on a mark, or reaching it by the keyboard,
+  opens a card that says who, when and how it ended, in the project's zone. It stands within the chart and never over its
+  mark.
+- **The Timeline draws events as icons** (CR-CRU-338). Each kind of event and gate has its own icon, on one line above
+  its lane. Icons too close to tell apart are one icon with their number, the most pressing shown. A click pins its card.
+- **The Timeline's address can be kept and sent** (CR-CRU-338). It names the CR, wave, release or stretch on show, and
+  opens the tab on it again.
+- **A run or a cycle opens from the Timeline** (CR-CRU-338). A click opens Runs or Workflow at it, and **← timeline**
+  there goes back to the chart as it was left.
+- **The Timeline tab has an orange line** (CR-CRU-338). It follows the pointer over the chart, and stands at now
+  otherwise. Its handle, under the line on the axis, puts it where it is dragged, on a whole second, ten seconds, minute,
+  quarter hour or hour of the project's clock, whichever is the smallest step the zoom can show. The left and right keys
+  move it one such step, Home and End take it to the view's edges, and Escape or a click on the handle lets it go. Its
+  label says the time and what had been spent by then, each kind of cost apart. For a CR it also says what each lane was
+  doing; for a wave or a release, which CRs were at work and with which roles. A row under the chart shows the line's day,
+  hour and minute, and moves it: an arrow at each, a calendar for the day, an hour or a minute typed. A moment off the
+  screen brings the view to it.
+||||||| 2add164f
 
 ### Changed
 
+- **The project panel folds by itself on the Timeline** (CR-CRU-338). The choice made there is kept apart from the other
+  tabs', which stand as they were left.
+- **The Timeline keeps its bars in sight while its lanes scroll** (CR-CRU-338). The scope bar, the switches, the axis,
+  the orange line's row and the slider stay in the window; only the lanes scroll, their labels with them, by the wheel
+  over the labels or by their own scroll bar. A mark the keyboard walks to on a lane out of sight comes into sight above
+  the axis. The orange line's handle stands between the lanes and the axis's words. The line's label gives the spend the
+  chart draws at its moment, `~` between two reports, and no line of it begins with a dot.
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took
   only its text colour and its scrollbar colour from it, which the dashboard's own stylesheet now sets. The board looks
   exactly as before and loads two fewer stylesheets, and the package no longer ships them.

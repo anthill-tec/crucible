@@ -1612,6 +1612,13 @@ Whose clock each kind reads:
 A session's `spend` gives its spend reports in the stretch, led by its last
 report before the stretch, each costed by the one rule.
 
+A message gives its sender and its receivers, each with its address and
+project. A message that answers another gives that one's id as `inReplyTo`. A
+message that has been answered gives `answeredAt`: when the first message of
+its own store that answers it was sent, whoever sent it, wherever that answer
+lies in time. It has no `answeredAt` when no answer is on record. The page draws from
+these the arrows between lanes, and the lanes of other projects.
+
 A stretch longer than 31 days is refused 400; one of 31 days exactly is
 answered. An end that is missing, an end that is not a whole number of
 milliseconds, and `until` before `since` are each refused 400.
@@ -1639,6 +1646,67 @@ hold, or a release or wave no CR was planned into, is answered 404. `wave`
 without `release` is refused 400.
 
 Both routes reach the records only through the timeline's data layer.
+
+**On the page.** From top to bottom the tab shows the scope bar, the
+switches, the lanes, the axis, the orange line's row and the slider. Only the
+lanes scroll, their labels with them, so the other five stay in the window
+however many lanes there are. The lanes scroll by the wheel over their
+labels or by their own scroll bar. The wheel over the chart still moves it in
+time. The orange line's handle stands on the axis, below the lanes. The lanes
+keep at least 160 px; in a window too low for that, the whole pane scrolls.
+At rest the orange line stands with its handle alone. Its label comes with the
+pointer over the chart, a line put in place, the focus on its handle, or the
+focus in its row, and goes with them. Where the top lane has its line of
+icons, the label stands below it. A lane says one word at a time: *idle*
+between two of its sessions, whatever their CRs; *not started* before its first
+session or run in the scope's stretch; *done*, *abandoned* or *end unknown*
+after its last. A scope none of whose CRs has a session on record says
+*actors unknown · cost unknown*; one with some adds how many CRs are without
+sessions. Addresses, project names and subjects from outside stand isolated,
+so a right-to-left mark in them turns none of the page's words.
+
+**A tab left open** says at each moment what a tab opened then would say.
+When an agent's time to be lost comes, it asks the board once, for the stretch
+about now and the scope's extent, and the board's answer decides. A read that
+fails ends nobody, and the tab asks again no sooner than five seconds later.
+A hidden tab asks when it is shown again. Between those moments the tab reads
+nothing. A fitted scope stays fitted: it follows now while its records reach
+now, and stands at their extent once they don't.
+
+**Cards.** Every mark has a card: a session, a run, a cycle, a merge, a
+state, an arrow, an event and a far-out CR. It opens when the pointer rests
+on the mark or the keyboard reaches it, and says who, when and how it ended.
+Times are in the project's zone, with their day; what nobody reported reads
+*unknown*. A card stands within the chart, below its mark where there is
+room, else above, else beside, and never over the switches, the key or the
+axis. A long one scrolls within itself. The pointer can move onto it. A
+click or Enter on an event pins its card; Escape or a click elsewhere closes
+it.
+
+**Events are icons.** Each orchestrator event and gate is an icon on one line
+above its lane's spend: a failed gate, a question asked, a ruling, a
+decision, a passed gate, a note, and one icon for any other type. The key
+names the icons on show. Icons too close to tell apart are one icon with
+their number beside it, *99+* from a hundred on. The icon shown is the most
+pressing of them, in the order above. A group grows with its number, so no
+number stands on the next icon. Its card lists each event, and its foot zooms
+in to part them.
+
+**The address.** The Timeline keeps what is on show in its address, so it
+can be kept and sent: `?cr=<CR>`, `?release=<label>&wave=<wave>` or
+`?release=<label>` while a scope's fit is on show, `?since=<ms>&until=<ms>`
+otherwise. Opened from such an address, the tab shows the same. A stretch
+follows now only if it holds now. An address it cannot read opens the tab as
+if it had none. The other tabs' addresses do not change.
+
+**There and back.** A click or Enter on a run opens Runs at that run's card;
+on a cycle, Workflow at its row. That page then has **← timeline**, which
+brings back the view, the scope, the orange line and the lanes' scroll as
+they were. The browser's Back does the same, and a reload keeps it.
+
+**The project panel** folds by itself on the Timeline, to leave the chart its
+width. Opened or folded there, it stays so on the Timeline. On every other
+tab it stands as it was left there: the two choices are kept apart.
 
 ## What a CR declares, and what its close records
 
@@ -3067,8 +3135,8 @@ The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
 ```text
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v36)
-[crucible] migrated store schema v0 -> v36 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v37)
+[crucible] migrated store schema v0 -> v37 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and

@@ -236,6 +236,7 @@ import { expect } from "bun:test";
 import { FakeEventSource, installEventSource } from "./stream-workspace-harness";
 import { installChartLibraryFake } from "./chart-library-fake";
 import { actThenSettle, mountUi, settleReads, uiFetchLog, waitUntil } from "./ui-mount";
+import { singleReleaseHistoryStub } from "./history-stub";
 import {
   NOW,
   ODD_TITLE,
@@ -310,6 +311,12 @@ export interface TimelineBoard {
   stretch?: (url: URL, answer: () => Response) => Response | Promise<Response>;
   /** How an extent read is answered; the extents' by default. */
   extent?: (url: URL, answer: () => Response) => Response | Promise<Response>;
+  /**
+   * What the Runs and Workflow tabs read: the events feed's runs and the
+   * project's plans (History answered from the plans, as
+   * tests/helpers/history-stub.ts builds it); none by default.
+   */
+  feed?: { events: unknown[]; plans: Array<{ cr: string; wave?: string } & Record<string, unknown>> };
 }
 
 export function defaultBoard(): TimelineBoard {
@@ -360,8 +367,10 @@ function answerFrom(board: TimelineBoard) {
     }
     if (/^\/api\/v2\/projects\/[^/]+\/milestones/.test(p)) return json(200, { ok: true, milestones: [] });
     if (/^\/api\/v2\/projects\/[^/]+\/sessions/.test(p)) return json(200, { ok: true, sessions: [], totalCount: 0 });
-    if (/^\/api\/v2\/projects\/[^/]+\/history/.test(p)) return json(200, { ok: true, releases: [] });
-    if (/^\/api\/v2\/projects\/[^/]+\/plans/.test(p)) return json(200, { ok: true, plans: [] });
+    if (/^\/api\/v2\/projects\/[^/]+\/history/.test(p)) {
+      return json(200, board.feed !== undefined ? singleReleaseHistoryStub(board.feed.plans) : { ok: true, releases: [] });
+    }
+    if (/^\/api\/v2\/projects\/[^/]+\/plans/.test(p)) return json(200, { ok: true, plans: board.feed?.plans ?? [] });
     if (/^\/api\/v2\/projects\/[^/]+\/release-proposals/.test(p)) {
       return json(200, { ok: true, proposals: PROPOSALS, totalCount: PROPOSALS.length });
     }
@@ -394,7 +403,7 @@ function answerFrom(board: TimelineBoard) {
       });
     }
     if (p.startsWith("/api/v2/agents")) return json(200, { ok: true, agents: [] });
-    if (p.startsWith("/api/v2/events")) return json(200, { ok: true, events: [], openRuns: [] });
+    if (p.startsWith("/api/v2/events")) return json(200, { ok: true, events: board.feed?.events ?? [], openRuns: [] });
     if (p.startsWith("/api/v2/health")) {
       return json(200, { ok: true, version: "2.0.0-test", counts: { events: 0 }, timeZone: ZONE });
     }

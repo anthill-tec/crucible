@@ -391,13 +391,18 @@ Step("each very short CR's shape is a few pixels wide from its true start, and a
     expect(shape.right - shape.left, `${cr}'s shape keeps a least width of a few pixels`).toBeGreaterThanOrEqual(3);
     expect(shape.right - shape.left, `a few pixels, not more`).toBeLessThanOrEqual(16);
     expect(Math.abs(shape.left - xOf(v, crowdStart(i))), `${cr}'s shape begins where its work began`).toBeLessThanOrEqual(SLACK);
+    // The lanes scroll in a room of their own: the shape is brought into
+    // sight first, then its middle probed where it then stands.
     const reached = await page.evaluate(
-      ({ x, y, sel }) => {
-        const hit = document.elementFromPoint(x, y);
+      ({ sel }) => {
         const target = document.querySelector(sel);
-        return hit !== null && target !== null && (hit === target || target.contains(hit));
+        if (target === null) return false;
+        target.scrollIntoView({ block: "nearest" });
+        const b = target.getBoundingClientRect();
+        const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+        return hit !== null && (hit === target || target.contains(hit));
       },
-      { x: (shape.left + shape.right) / 2, y: (shape.top + shape.bottom) / 2, sel: shapeSelector("role:CODER", cr) },
+      { sel: shapeSelector("role:CODER", cr) },
     );
     expect(reached, `a click at the middle of ${cr}'s shape reaches it`).toBe(true);
   }
