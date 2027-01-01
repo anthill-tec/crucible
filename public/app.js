@@ -9426,7 +9426,9 @@
       tlCardFills.set(el, fill);
       return el;
     };
-    const tlCard = { el: null, body: null, mark: null, key: null, pinned: false, onMark: false, onCard: false, focus: false, showTimer: null, leaveTimer: null };
+    // `setBack`: the focus being set back on a mark drawn again, which brings
+    // up no card that was not standing.
+    const tlCard = { el: null, body: null, mark: null, key: null, pinned: false, onMark: false, onCard: false, focus: false, setBack: false, showTimer: null, leaveTimer: null };
     const tlCardUp = () => tlCard.el !== null && tlCard.el.isConnected && !tlCard.el.hidden;
     // The mark a node of the view stands in, when it has a card.
     const tlCardMarkOf = (node) => {
@@ -9654,6 +9656,7 @@
         tlCardPlace(mark);
         return;
       }
+      if (tlCard.setBack) return;
       tlCardShow(mark);
     };
     const tlCardBlur = (e) => {
@@ -10133,8 +10136,15 @@
       if (kept === undefined) tl.focusKey = null;
       const target = kept ?? viewEl;
       const refocus = (again) => {
-        if (target.isConnected) target.focus({ preventScroll: !reveal });
-        else if (again) setTimeout(() => refocus(false), 0);
+        if (target.isConnected) {
+          // A mark the arrows went to takes the focus now for the first time, its card with it.
+          tlCard.setBack = !reveal;
+          try {
+            target.focus({ preventScroll: !reveal });
+          } finally {
+            tlCard.setBack = false;
+          }
+        } else if (again) setTimeout(() => refocus(false), 0);
       };
       queueMicrotask(() => refocus(true));
     };
