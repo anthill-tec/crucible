@@ -73,3 +73,68 @@ Step(
     expect(answers.reads.slice(world.readsBefore as number), "time passing alone reads nothing: no poll").toEqual([]);
   },
 );
+
+// ── a mark with the focus as the view follows now ──────────────────────────
+
+interface Focused {
+  session: string | null;
+  head: string;
+  cardShown: boolean;
+  roomTop: number;
+  until: number;
+}
+
+async function focusedNow(page: Page): Promise<Focused> {
+  return page.evaluate(() => {
+    const active = document.activeElement;
+    const card = document.querySelector('[data-testid="timeline-card"]:not([hidden])');
+    return {
+      session: active?.getAttribute("data-testid") === "timeline-session" ? active.getAttribute("data-session-id") : null,
+      head: card?.querySelector('[data-testid="timeline-card-head"]')?.textContent ?? "",
+      cardShown: card !== null,
+      roomTop: document.querySelector('[data-testid="timeline-pane"] .app-tl-room')?.scrollTop ?? -1,
+      until: Number(document.querySelector('[data-testid="timeline-view"]')?.getAttribute("data-until")),
+    };
+  });
+}
+
+Step("I scroll the lanes down to the lowest lane with a session and click that session", async ({ page, world }) => {
+  const target = await page.evaluate(() => {
+    const lanes = Array.from(document.querySelectorAll('[data-testid="timeline-lane"]'));
+    const lane = [...lanes].reverse().find((l) => l.querySelector('[data-testid="timeline-session"]') !== null);
+    const session = lane?.querySelector('[data-testid="timeline-session"]');
+    const room = document.querySelector('[data-testid="timeline-pane"] .app-tl-room');
+    if (session === null || session === undefined || room === null) return null;
+    // The room scrolled down until the session stands in its lower half.
+    const r = room.getBoundingClientRect();
+    const s = session.getBoundingClientRect();
+    room.scrollTop += s.top - (r.top + r.height * 0.6);
+    return { id: session.getAttribute("data-session-id"), lane: lane!.getAttribute("data-lane"), scrollable: room.scrollHeight > room.clientHeight + 1 };
+  });
+  expect(target, "a lane with a session, and the lanes' room").not.toBeNull();
+  expect(target!.scrollable, "the lanes are higher than their room, so it scrolls").toBe(true);
+  await page.waitForTimeout(200);
+  const box = await page.locator(`[data-testid="timeline-session"][data-session-id="${target!.id!}"]`).boundingBox();
+  expect(box, "the session is drawn").not.toBeNull();
+  await page.mouse.click(Math.round(box!.x + Math.min(box!.width / 2, 20)), Math.round(box!.y + box!.height / 2));
+  await expect.poll(async () => (await focusedNow(page)).session, { message: "the click gives the session the focus" }).toBe(target!.id);
+  await expect.poll(async () => (await focusedNow(page)).cardShown, { message: "and its card stands" }).toBe(true);
+  const clicked = await focusedNow(page);
+  expect(clicked.roomTop, "the lanes stand scrolled down").toBeGreaterThan(0);
+  world.clicked = clicked;
+});
+
+Step("a minute passes on the page's clock", async ({ page }) => {
+  await page.clock.fastForward("01:00");
+});
+
+Step("the view was fitted anew, and the session clicked still has the focus and its own card, the lanes scrolled where they were", async ({ page, world }) => {
+  const clicked = world.clicked as Focused;
+  await expect.poll(async () => (await focusedNow(page)).until, { message: "the fitted view follows now: fitted anew" }).toBeGreaterThan(clicked.until);
+  await page.waitForTimeout(500);
+  const now = await focusedNow(page);
+  expect(now.session, "the session clicked keeps the focus").toBe(clicked.session);
+  expect(now.cardShown, "its card stands").toBe(true);
+  expect(now.head, "its own card").toBe(clicked.head);
+  expect(Math.abs(now.roomTop - clicked.roomTop), `the lanes stay scrolled where they were (${String(clicked.roomTop)}, now ${String(now.roomTop)})`).toBeLessThanOrEqual(1);
+});
