@@ -101,6 +101,20 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - The lines that offer `abort` (after `checkpoint`, `stop`, and in the board's lane refusal) and `cycle-skip` name
     `--reason`, `--cause` and `--spec-ref`, which the command requires, so they run as they stand.
   - Writes keep having no time bound: a board that takes a write and never answers holds the client.
+- **A click the page gives itself right after a pull of the Timeline is no longer lost** (CR-CRU-338). A pull still
+  swallows the click its own release makes.
+- **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
+  (CR-CRU-338). A tab left open now says at each moment what a freshly opened tab says. When an agent's time to be
+  lost comes, the page asks the board once, for the stretch about now and the scope's extent, and the board's answer
+  decides: an agent still at work stays running, and a read that fails ends nobody. Between those moments nothing is
+  read. A fitted scope stays fitted: it follows now while its records reach now, and stands at their extent once they
+  don't. Far out, a CR is drawn as a whole by all its records (runs,
+  cycles and state changes too, not its sessions alone), so a CR built before sessions were kept is one shape per role
+  that ran for it, of unknown cost; a shape's card sums its states. A lane stands while something of it is on show or it
+  has a session in the scope picked, and a lane with no session says `cost unknown`. The CR, wave and release lists
+  open over the chart, below the bar, and no longer move or cover the summary. A state's mark moves aside from a word
+  of the chart, within its lane.
+
 ### Added
 
 - **The Timeline tab shows who handed work to whom** (CR-CRU-338). An arrow goes from whoever started an agent, reported
@@ -153,22 +167,6 @@ Releases before 0.3.0 are described only on GitHub Releases.
   last heard, or how long it has been quiet or not heard. While a run streams it reads `running 212 of 415`. Opened, the
   card also shows what the session said last and the agent's whole running time. Lengths of time read `40s`, `12m` or
   `9h 59m`. When the card is narrow, the model goes first, then the time, and a line breaks only between its parts.
-
-### Fixed
-
-- **A click the page gives itself right after a pull of the Timeline is no longer lost** (CR-CRU-338). A pull still
-  swallows the click its own release makes.
-- **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
-  (CR-CRU-338). A tab left open now says at each moment what a freshly opened tab says. When an agent's time to be
-  lost comes, the page asks the board once, for the stretch about now and the scope's extent, and the board's answer
-  decides: an agent still at work stays running, and a read that fails ends nobody. Between those moments nothing is
-  read. A fitted scope stays fitted: it follows now while its records reach now, and stands at their extent once they
-  don't. Far out, a CR is drawn as a whole by all its records (runs,
-  cycles and state changes too, not its sessions alone), so a CR built before sessions were kept is one shape per role
-  that ran for it, of unknown cost; a shape's card sums its states. A lane stands while something of it is on show or it
-  has a session in the scope picked, and a lane with no session says `cost unknown`. The CR, wave and release lists
-  open over the chart, below the bar, and no longer move or cover the summary. A state's mark moves aside from a word
-  of the chart, within its lane.
 
 ## [1.0.1] - 2026-12-19
 

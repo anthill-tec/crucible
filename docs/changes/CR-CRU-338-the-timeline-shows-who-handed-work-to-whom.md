@@ -1,6 +1,6 @@
 # CR-CRU-338 — the timeline shows who handed work to whom, and opens each moment
 
-**Status:** APPROVED 2026-12-31 (user, at its gap analysis) · FILED 2026-12-28 · split from CR-CRU-329 (user, 2026-12-28)
+**Status:** COMPLETED 2027-01-01 · 11 of 11 criteria met; the first review's three faults, four that the real records showed, and the second review's three mended in the fix cycle. Left as they are: a start's arrow lies over part of the report before it, for the mouse; an address in the future opens an empty chart; an agent's id and an event's words aren't isolated from the page's own; one turn of the wheel lost on a very busy machine, perhaps mended with the cards · approved 2026-12-31 (user, at its gap analysis) · FILED 2026-12-28 · split from CR-CRU-329 (user, 2026-12-28)
 **Type:** feature
 **Depends on:** CR-CRU-329
 **Release:** 1.1.0, wave 13
