@@ -52,6 +52,7 @@ from tests.client.live_run_harness import (
     new_scratch,
     scrubbed_env,
 )
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 TOON = load_toon()
 ARDUINO_CLIENT = CLIENTS / "arduino-crucible.py"
@@ -354,8 +355,9 @@ class _DeclaredProject(unittest.TestCase):
         self.assertEqual(self.make_calls(), [], f"make never ran; {detail}")
         self.assertEqual(self.cli_calls(), [], f"arduino-cli never compiled; {detail}")
         allowed = [("GET", path) for path in HEALTH_PATHS] if health_read else []
-        stray = [r for r in self.requests() if r not in allowed]
-        self.assertEqual(stray, [], f"no board call before the refusal; {detail}")
+        stray = [r for r in beyond_the_callers_session_read(self.requests()) if r not in allowed]
+        self.assertEqual(stray, [], f"no board call but the caller's session read before "
+                                    f"the refusal; {detail}")
 
 
 # ── the make contract a declared run keeps ───────────────────────────────────

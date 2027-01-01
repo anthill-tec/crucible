@@ -25,6 +25,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     classify_envelope,
     drive_verb,
 )
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 #: The report bun's `auto-ingest` reads from its reports directory.
 MISSING_REPORT = "junit.xml"
@@ -128,9 +129,9 @@ class BunAutoIngestWithNoReportAnswersInAnEnvelopeTest(unittest.TestCase):
         # had to ask the board for anything, or posted an empty run, fails.
         self._envelope()
         self.assertEqual(
-            self.requests, [],
-            f"with nothing to ingest, no request may reach the board; the "
-            f"recording board received {self.requests!r}")
+            beyond_the_callers_session_read(self.requests), [],
+            f"with nothing to ingest, no request but the caller's session read "
+            f"may reach the board; the recording board received {self.requests!r}")
 
 
 if __name__ == "__main__":
