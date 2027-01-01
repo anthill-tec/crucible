@@ -523,13 +523,13 @@ def _filled_option(flag, word, kind, held, given):
     return [flag, value]
 
 
-def fix_command(text, verbs, held, call_options, own=True):
+def fix_command(text, verbs, held, call_options, own=True, needs=True):
     """`text`, which begins with a command of `verbs`, with what the answer
-    holds filled in, the options it requires added and what the board needs
-    of it (`_board_needs`), and, in a line of this module's own (`own`), the
-    flags its verb does not take left out; the prose after the command as it
-    was. A line the verb or the board wrote keeps every word it was given,
-    its placeholders filled."""
+    holds filled in, the options it requires added and, with `needs`, what
+    the board needs of it (`_board_needs`), and, in a line of this module's
+    own (`own`), the flags its verb does not take left out; the prose after
+    the command as it was. A line the verb or the board wrote keeps every
+    word it was given, its placeholders filled."""
     words = _shell_words(text)
     verb = words[0]
     subparser = verbs.get(verb)
@@ -596,7 +596,7 @@ def fix_command(text, verbs, held, call_options, own=True):
                                    call_options.get(flag) if flag in _FROM_THE_CALL
                                    else None)
             given.add(flag)
-    for flag, value in _board_needs(verb, subparser, given):
+    for flag, value in _board_needs(verb, subparser, given) if needs else ():
         kept += _filled_option(flag, value, slot_kind(verb, flag), held, None)
     return " ".join(kept + rest)
 
@@ -664,8 +664,10 @@ def _fix_part(part, verbs, held, call_options, own):
     stripped = part.lstrip()
     first = stripped.split(" ", 1)[0]
     if first in verbs:
+        # One word alone names a thing (a verb, a target of the same name),
+        # and gains only what its parser requires.
         return part[:len(part) - len(stripped)] + fix_command(
-            stripped, verbs, held, call_options, own)
+            stripped, verbs, held, call_options, own, needs=" " in stripped.strip())
     return part
 
 
