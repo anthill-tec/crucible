@@ -3867,9 +3867,10 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-card-subject { white-space: pre-wrap; }
 .app-tl-card-items { margin: 2px 0; }
 .app-tl-card-item { padding: 1px 0; }
-.app-tl-card-flag { display: flex; align-items: baseline; gap: 6px; }
-.app-tl-card-flag > svg { flex: none; align-self: center; }
+.app-tl-card-flag > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
 .app-tl-card-link { color: var(--heat); }
+/* ← timeline, on the page a run or a cycle was opened on from it. */
+.app-tl-back { align-self: flex-start; width: fit-content; margin: 0 0 8px; }
 .app-tl-card-zoom {
   margin-top: 4px;
   padding: 0;
@@ -3885,9 +3886,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 16px;
-  transform: translateX(-8px);
-  font: 11px/16px var(--mono);
+  height: 14px;
+  transform: translateX(-7px);
+  font: 10px/14px var(--mono);
   white-space: nowrap;
   cursor: pointer;
   z-index: 3;

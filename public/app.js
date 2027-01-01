@@ -9708,7 +9708,8 @@
       note: "note",
       other: "any other word",
     };
-    const TL_ICON_PX = 16;
+    // As wide as the join's reach, so icons that stand apart never overlap.
+    const TL_ICON_PX = 14;
     // A lane with events is one line of icons higher.
     const TL_ICON_LINE_PX = 20;
     const tlIconColour = (icon) => (TL_ICONS[icon] ?? TL_ICONS.other)[0];
