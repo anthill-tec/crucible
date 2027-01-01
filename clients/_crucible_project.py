@@ -35,9 +35,11 @@ It imports only the standard library.
 """
 
 import argparse
+import os
 import pathlib
 import re
 import shlex
+import tempfile
 import typing
 import urllib.parse
 import uuid
@@ -233,11 +235,12 @@ def write_env_project_key(root, key):
     its own line ending. With no key line the line is appended with the
     file's first line ending (`\\n` when it has none), after adding that
     ending when the file does not end in one. A missing `.env` is created
-    holding the line and a `\\n`."""
+    holding the line and a `\\n`. The file is written whole in one step
+    (`_replace_env`)."""
     path = _env_path(root)
     line = f"{_ENV_KEY_NAME}={key}"
     if not path.is_file():
-        path.write_bytes(f"{line}\n".encode())
+        _replace_env(path, f"{line}\n".encode())
         return "written"
     text = path.read_bytes().decode("utf-8")
     lines = text.split("\n")
@@ -247,14 +250,37 @@ def write_env_project_key(root, key):
     if index is not None:
         carriage = "\r" if lines[index].endswith("\r") else ""
         lines[index] = line + carriage
-        path.write_bytes("\n".join(lines).encode())
+        _replace_env(path, "\n".join(lines).encode())
         return "written"
     first = text.find("\n")
     ending = "\r\n" if first > 0 and text[first - 1] == "\r" else "\n"
     if text and not text.endswith("\n"):
         text += ending
-    path.write_bytes(f"{text}{line}{ending}".encode())
+    _replace_env(path, f"{text}{line}{ending}".encode())
     return "written"
+
+
+def _replace_env(path, data):
+    """`data` as the whole of `path`, in one step: written to a file beside
+    it and moved over it, so another call reading it at the same moment
+    finds the file as it was or as it is, never a part of it. An existing
+    file's mode is kept; a new one takes the mode the process creates files
+    with."""
+    if path.is_file():
+        mode = path.stat().st_mode & 0o7777
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".env.", suffix=".part")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        pathlib.Path(temporary).unlink(missing_ok=True)
+        raise
 
 # ── `project-create`: a project registers itself on the board ───────────────
 
