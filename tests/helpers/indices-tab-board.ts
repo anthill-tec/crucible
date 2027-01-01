@@ -414,6 +414,8 @@ export interface IndicesBoard {
   activity: (url: URL) => Response | Promise<Response>;
   /** The queue the board holds; `QUEUE` when not given. */
   queue?: QueueRow[];
+  /** How `GET …/goals` is answered; unscripted (404) when not given. */
+  goals?: (url: URL) => Response | Promise<Response>;
 }
 
 export function json(status: number, body: unknown): Response {
@@ -442,6 +444,7 @@ function answerFrom(board: IndicesBoard) {
     const p = url.pathname;
     const release = url.searchParams.get("release") ?? "";
     if (/^\/api\/v2\/projects\/[^/]+\/analytics\/activity$/.test(p)) return board.activity(url);
+    if (board.goals !== undefined && /^\/api\/v2\/projects\/[^/]+\/goals(\/|$)/.test(p)) return board.goals(url);
     if (/\/analytics\/velocity$/.test(p)) {
       return json(200, { ok: true, ...PROJECT_WEEK, release, days: [], sampleDays: 0 });
     }
