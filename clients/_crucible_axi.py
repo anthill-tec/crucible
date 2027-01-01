@@ -4238,9 +4238,12 @@ def cmd_queue(args, project_dir, ops):
     warnings = []
 
     resp = ops.get(f"/api/v2/projects/{key}/queue")
+    doors = []
     if resp.get("ok"):
+        widened = build_queue_rows(resp.get("entries"))
+        doors = _NEXT.queue_goal_lines(widened)
         rows, order_warnings = select_queue_fields(
-            build_queue_rows(resp.get("entries")),
+            widened,
             _queue_field_list(getattr(args, "fields", None)),
             full=bool(getattr(args, "full", False)))
         warnings.extend(order_warnings)
@@ -4267,7 +4270,7 @@ def cmd_queue(args, project_dir, ops):
     _status_emitter(args, ops)(
         "queue", True,
         {"queue": rows, "crMerged": merged, "count": len(rows),
-         "help": ["status"]},
+         "help": ["status", *doors]},
         ops.context(project_dir), warnings,
         f"queue: ok=True entries={len(rows)} crMerged={len(merged)}")
     return 0
@@ -6362,7 +6365,9 @@ def cmd_cr_plan(args, project_dir, ops):
                   resp, "unknownDependencies"),
               "totalCount": 1,
               "help": [f"wave-sequence --release {release} "
-                       f"--wave {wave} --crs <a,b,c>", "queue"]},
+                       f"--wave {wave} --crs <a,b,c>", "queue",
+                       *_NEXT.cr_plan_goal_lines(ops.project_key(project_dir),
+                                                 declared.get("goal"))]},
              context, resp.get("warnings") or [],
              f"cr-plan: ok=True cr={args.cr} release={release} "
              f"wave={wave} converged={converged}")
@@ -7511,6 +7516,8 @@ cr_declaration_flags = _PROJECT.cr_declaration_flags
 carry_late_spec_edits = _PROJECT.carry_late_spec_edits
 _reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
+# A project's goals, the `goal` command, loaded the same way.
+_reexport_module(_load_sibling_module("_crucible_goal.py", "_goal"))
 # Who the caller is: its newest session as the board holds it, read once a
 # call; what an answer says from it is asked by the next module.
 _CALLER = _load_sibling_module("_crucible_caller.py", "_caller")

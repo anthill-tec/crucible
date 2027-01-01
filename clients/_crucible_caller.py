@@ -185,7 +185,9 @@ def read_caller(args, project_key_fn):
     agent = getattr(args, "agent", None)
     if not isinstance(agent, str) or not agent.strip() or verb in _NEVER_READ:
         return
-    if verb in _core._NEXT._ORCHESTRATOR_CALLS or not _prints_hints(args):
+    # `goal` given an id to write under is the orchestrator's write.
+    if verb in _core._NEXT._ORCHESTRATOR_CALLS or verb == _core._NEXT.GOAL_VERB \
+            or not _prints_hints(args):
         return
     if dispatcher_reports() and verb != HOME_VERB:
         return
