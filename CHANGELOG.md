@@ -88,6 +88,16 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `cycle-add`, `cycle-done` and `milestone` refused by the board carry the board's words in `error`; a `milestone`
     the board refused is no longer said to be unreachable. eda's compile record that the board refused carries its
     words too.
+  - Every refusal now carries `error`, never empty. Gained it: `cr-close` (no open plan, several, or the board's
+    refusal, whose help is now `cycle-done <id>` of the cycle still open, else `plans`), `checkpoint`, `abort` and
+    `cycle-add` (no open plan, or several), `cycle-activate` and `cycle-done` (a cycle in no open plan),
+    `gate-run` and `gate-respond` (refused by the tool), `next` (an unreadable roadmap, several live tracks) and
+    `unregister`.
+  - A run the board did not file (refused, busy, lost, never reached), whether its tests passed or failed, names
+    only what puts it right: no `run <event>`, next tier, gate, `cycle-done` or `status`; an unknown project, the
+    one `project-create` line.
+  - A project's `.env` is written whole in one step, so a call reading it at the same moment never finds it half
+    written.
   - The lines that offer `abort` (after `checkpoint`, `stop`, and in the board's lane refusal) and `cycle-skip` name
     `--reason`, `--cause` and `--spec-ref`, which the command requires, so they run as they stand.
   - Writes keep having no time bound: a board that takes a write and never answers holds the client.

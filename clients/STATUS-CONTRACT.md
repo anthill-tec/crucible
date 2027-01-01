@@ -193,7 +193,9 @@ command the client has. One module decides it for the seven clients,
   does not know the project, else the read that shows the state it was refused
   on (`plans — the open plans`, or `queue — …` for a filed CR's verbs), else the
   verb's own `--help`. A run that was filed and failed its tests is no refusal:
-  its chain stays, and a gate that ran and failed keeps it less `cr-close`.
+  its chain stays, and a gate that ran and failed keeps it less `cr-close`. A
+  run the board did not file is one, whether its tests passed or failed: it
+  names no run read, next tier, gate, `cycle-done` or `status`.
 - **What helps after a failure** is decided in one place (`after_a_failure`),
   from what the transport saw of the call's requests:
   - the board was never reached: "check the Crucible server is running /
@@ -221,8 +223,9 @@ command the client has. One module decides it for the seven clients,
 Every `ok:false` envelope carries `resend` right after `error` (after `events`
 when it has no `error`); `--format json` carries it too. The plain stderr line
 keeps its form, and its `error=` is the envelope's `error`: the board's words,
-none of its addresses or its help. A refused `stop` and `gate-run` carry `error`
-in their envelope too. The word is worked out in one place, `resend_word`
+none of its addresses or its help. Every refusal of every verb carries `error`,
+never empty: the board's words, or the client's own reason as its plain line
+says it. The word is worked out in one place, `resend_word`
 (`_crucible_axi.py`), from what the transport saw of each request the command
 made (`http_request`), never from the words of `error`: `no` for a wrong call, a
 refusal of the client's own, a 4xx, or a run or gate filed; `yes` for a board
