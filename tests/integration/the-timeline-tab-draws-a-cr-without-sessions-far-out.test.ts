@@ -162,7 +162,7 @@ describe("far out, a CR without sessions is drawn by its extent like its neighbo
     await openTheRelease();
     for (const lane of ["role:CODER", "role:REVIEWER"]) {
       const shape = shapeOf(lane, "CR-T");
-      expect(shape.getAttribute("title") ?? "", `${lane}'s card`).toContain("cost unknown");
+      expect(shape.getAttribute("aria-label") ?? "", `${lane}'s card`).toContain("cost unknown");
       expect(shape.classList.contains("app-tl-cr-work-unknown"), `${lane}'s shape is drawn as an unknown spend`).toBe(true);
     }
   });
@@ -209,10 +209,10 @@ describe("far out, a CR without sessions is drawn by its extent like its neighbo
   test("seen whole, CR-U's coder's states are summed in its shape's card, a count for each, and no state's mark is drawn", async () => {
     await openTheRelease();
     expect(all("timeline-state", timelinePane()), "far out, no state's mark").toHaveLength(0);
-    const coder = shapeOf("role:CODER", "CR-U").getAttribute("title") ?? "";
+    const coder = shapeOf("role:CODER", "CR-U").getAttribute("aria-label") ?? "";
     expect(coder, "blocked twice").toContain("2 blocked");
     expect(coder, "working again once").toContain("1 working");
-    const reviewer = shapeOf("role:REVIEWER", "CR-U").getAttribute("title") ?? "";
+    const reviewer = shapeOf("role:REVIEWER", "CR-U").getAttribute("aria-label") ?? "";
     expect(reviewer, "the reviewer had no state: none named").not.toContain("blocked");
     expect(reviewer).not.toContain("working");
   });

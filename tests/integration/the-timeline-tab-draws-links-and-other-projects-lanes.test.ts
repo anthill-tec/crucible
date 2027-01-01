@@ -286,7 +286,7 @@ describe("each start, report and message is an arrow of its kind between the rig
     const copy = links().filter((l) => l.getAttribute("data-message") === "sandesh-store:3");
     expect(copy, "the message we only had in copy is one arrow").toHaveLength(1);
     expect(copy[0]!.getAttribute("data-cc")).toBe("true");
-    expect(copy[0]!.getAttribute("title") ?? "", "its card says so").toContain("copy");
+    expect(copy[0]!.getAttribute("aria-label") ?? "", "its card says so").toContain("copy");
     expect(links().filter((l) => l.getAttribute("data-message") === "sandesh-store:4"), "nothing between Genesis and Parti").toEqual([]);
   });
 
@@ -516,7 +516,7 @@ describe("arrows too close to tell apart are one arrow with their number on it",
     const group = linkAt(lane(GENESIS.address), 15 * MINUTE);
     expect(group.getAttribute("data-count")).toBe("3");
     expect(all("timeline-link-count", group).map((c) => squash(c))).toEqual(["3"]);
-    const title = group.getAttribute("title") ?? "";
+    const title = group.getAttribute("aria-label") ?? "";
     expect(title).toContain("3");
     expect(title).toContain(clockIn(T + 15 * MINUTE));
     expect(title).toContain(clockIn(T + 15 * MINUTE + 80 * SECOND));
@@ -530,7 +530,7 @@ describe("arrows too close to tell apart are one arrow with their number on it",
     await openCrC(board(burstScene()));
     const group = linkAt(lane(MODELB.address), 150 * MINUTE);
     expect(group.getAttribute("data-count")).toBe("12");
-    const title = group.getAttribute("title") ?? "";
+    const title = group.getAttribute("aria-label") ?? "";
     for (let i = 1; i <= 10; i++) expect(title).toContain(`burst #${String(i).padStart(2, "0")}`);
     expect(title).not.toContain("burst #11");
     expect(title).not.toContain("burst #12");
@@ -690,7 +690,7 @@ describe("arrows both ways between the same two lanes are one arrow with a head 
 
   test("its title says both numbers and names the lanes, then the first's time to the last's, then the subjects in time order, each with its direction", async () => {
     await openCrC(board(bothWaysScene()));
-    const title = linkAt(lane(GENESIS.address), 40 * MINUTE).getAttribute("title") ?? "";
+    const title = linkAt(lane(GENESIS.address), 40 * MINUTE).getAttribute("aria-label") ?? "";
     const first = title.indexOf(WAYS_ASK_A);
     expect(first, `the first subject is said: "${title}"`).toBeGreaterThan(0);
     const head = title.slice(0, first);
@@ -715,7 +715,7 @@ describe("arrows both ways between the same two lanes are one arrow with a head 
         [ORCH_LANE, "6"],
       ].sort(byLane),
     );
-    const title = group.getAttribute("title") ?? "";
+    const title = group.getAttribute("aria-label") ?? "";
     expect(title).toContain("6 to orch-1");
     expect(title).toContain(`6 to ${GENESIS.address}`);
     const named = Array.from({ length: 10 }, (_, i) => chat(i + 1));
@@ -798,7 +798,7 @@ describe("text from outside is drawn as text, however odd or long", () => {
     ] as const) {
       const found = links().filter((l) => l.getAttribute("data-message") === `sandesh-store:${id}`);
       expect(found, `message ${id} is one arrow`).toHaveLength(1);
-      expect(found[0]!.getAttribute("title") ?? "", `message ${id}'s card`).toContain(subject);
+      expect(found[0]!.getAttribute("aria-label") ?? "", `message ${id}'s card`).toContain(subject);
       expect(found[0]!.getAttribute("aria-label") ?? "", `message ${id}'s words`).toContain(subject);
     }
   });
