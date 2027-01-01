@@ -844,9 +844,31 @@ def _named_verbs(lines, verbs):
 
 def filed(axi):
     """True when the answer filed something: a run (its events, or the run
-    itself), whatever its tests said."""
+    itself, its figures stated), whatever its tests said. A run block whose
+    every figure is null is a run the board did not file."""
     events = axi.get("events")
-    return bool(isinstance(events, list) and events) or isinstance(axi.get("run"), dict)
+    run = axi.get("run")
+    return bool(isinstance(events, list) and events) or (
+        isinstance(run, dict) and any(value is not None for value in run.values()))
+
+
+#: The commands that follow a run the board filed: its read, the tiers, the
+#: gate, the end of the cycle or the CR, and the state they move. A run the
+#: board did not file offers none of them (`_unfiled_run_lines`).
+_AFTER_A_FILED_RUN = frozenset({"run", "runs", "unit", "module", "integration", "e2e",
+                                "bdd", "regression", "pre-merge-gate", "cycle-done",
+                                "cr-close", "status"})
+
+
+def _unfiled_run_lines(axi, lines, verbs):
+    """`lines`, less those naming what follows a filed run, when `axi` is a
+    run's answer the board filed nothing for (refused, busy, lost or never
+    reached), whether its tests passed or failed; any other answer's as they
+    are."""
+    if not (refused(axi) and isinstance(axi.get("run"), dict)):
+        return lines
+    return [line for line in lines
+            if not (_names_command(line, verbs) and _head_words(line)[0] in _AFTER_A_FILED_RUN)]
 
 
 def refused(axi):
@@ -1019,7 +1041,8 @@ def completed_lines(axi, verbs, called):
     lines, own = _translated([str(line) for line in axi.get("help") or []], verbs,
                              verb)
     lines = [line for line in lines if line in own or not repeats_call(line, called, True)]
-    lines = _after_a_passing_gate(verb, axi, lines, verbs, called)
+    lines = _unfiled_run_lines(axi, _after_a_passing_gate(verb, axi, lines, verbs, called),
+                               verbs)
     if _chains(axi, verbs, told, called):
         chain = chain_lines(verb, axi, verbs, lines, called)
         if not lines and not chain and refused(axi):
