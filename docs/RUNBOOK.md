@@ -1746,7 +1746,49 @@ is written, its declarations included. The same values given again are
 accepted.
 
 **The goal it serves.** `--goal <id>` names the goal, in the project's own
-words; the board keeps it as given and reads nothing into it.
+words; the board keeps it as given and reads nothing into it. What the goal
+means is the project's own registration, below; a CR's goal is never refused
+or changed by it.
+
+**A project's goals.** An orchestrator registers a goal under the id its CRs
+name, with its promise in one sentence and what belongs under it, and can
+change and withdraw it; anyone reads them. On the board:
+
+```bash
+# register, or change: `promise` the first time, then either may be left out
+curl -s -X POST "http://<host>:<port>/api/v2/projects/<key>/goals" \
+  -H 'content-type: application/json' \
+  -d '{"agentId":"<orchestrator>","goal":"at-a-glance",
+       "promise":"The board shows what a project is doing, at a glance.",
+       "under":"The Roadmap'\''s table, the cards of a release."}'
+# {"ok":true,"changed":true,"goal":{"id":"at-a-glance","promise":…,"under":…,"author":"<orchestrator>","at":…}}
+# withdraw: it stays listed, marked, with its promise; registered again, it stands again
+curl -s -X POST "http://<host>:<port>/api/v2/projects/<key>/goals" \
+  -H 'content-type: application/json' \
+  -d '{"agentId":"<orchestrator>","goal":"at-a-glance","withdraw":true}'
+# every goal, in the order first registered, and the ids CRs name that nobody registered
+curl -s "http://<host>:<port>/api/v2/projects/<key>/goals"
+# {"ok":true,"goals":[{"id":"at-a-glance",…,"withdrawn":true}],"undescribed":["speed"]}
+# one goal and its journal, newest last; the id is URL-encoded
+curl -s "http://<host>:<port>/api/v2/projects/<key>/goals/at-a-glance"
+# {"ok":true,"goal":{…},"journal":[{"promise":…,"author":…,"at":…},{…,"withdrawn":true}]}
+```
+
+- A promise is one line of 1 to 200 characters, what belongs under it one line
+  of 1 to 400, counted as code points and kept as written, never cut. An id is
+  text of 1 to 100 characters, not all blanks, with no control character, and is
+  compared as written: `At-a-glance` is another goal than `at-a-glance`.
+- Refused with 400 naming the field: no goal or a bad id, a missing first
+  promise, a bad promise or `under`, an unknown field, and `withdraw` beside a
+  text. Withdrawing a goal never registered is 404. The writer must be a live
+  registered orchestrator of the project, refused as `cr-plan` refuses one.
+  Nothing is written on a refusal.
+- Sent again as it stands, a write answers `changed: false` and journals
+  nothing. Each change journals the goal as it became, whole, with its author
+  and the board's time, and tells an open page to read anew. Only the project's
+  deletion removes a goal or its journal.
+- A goal only a CR names reads `{"id":…}` with an empty journal; any other
+  unknown id is 404.
 
 **The CRs it corrects.** `--corrects <cr>[,<cr>…]` names them, comma-separated.
 A CR cannot correct itself: the board refuses it, and the client shows that
@@ -3135,8 +3177,8 @@ The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
 ```text
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v37)
-[crucible] migrated store schema v0 -> v37 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v38)
+[crucible] migrated store schema v0 -> v38 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and
