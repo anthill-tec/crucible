@@ -8997,6 +8997,10 @@
       const fitted = L.timelineFitView(extent);
       return fitted.since === view.since && fitted.until === view.until;
     };
+    // Whether the view is the one the page fitted to the scope on show, by its
+    // own record of that fit: a scope that reaches now has moved on by the
+    // time a fit is drawn, so a fit made again then is never the same.
+    const tlFittedByRecord = (view) => view !== null && tlScope.val !== null && view === tl.fitView;
 
     // The extent of the scope on show, when it has been read.
     const tlScopeExtent = () => {
@@ -11634,11 +11638,11 @@
         glyph,
       );
     };
-    // fit: lit while the view is fitted to the scope picked; a click fits it again.
+    // fit: lit while the view is the one fitted to the scope picked; a click fits it again.
     const TimelineFitButton = () => {
       const lit = () => {
         void tlRev.val;
-        return tlIsFitted(tlView.val, tlScopeExtent());
+        return tlFittedByRecord(tlView.val);
       };
       return button(
         {
