@@ -86,7 +86,7 @@ TODAY_KEYS = {
     "quota": (_BASE,),
     "orchestrator-event": (_BASE,),
     "auto-ingest": (_BASE, _BASE | {"run"}, _BASE | {"run", "verdict"}),
-    "a plan verb": (_BASE, (_BASE - {"error"}) | {"cycle"}),
+    "a plan verb": (_BASE, _BASE | {"cycle"}),
     "a queue verb": (_BASE, _BASE | {"converged", "requiredRole", "totalCount"}),
     "a read": (_BASE,),
 }

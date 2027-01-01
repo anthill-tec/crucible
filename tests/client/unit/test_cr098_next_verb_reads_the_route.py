@@ -358,7 +358,7 @@ class NextOutputStaysByteIdenticalTest(_NextVerbTestBase):
                 self.assertNotIn("cr", axi)
                 self.assertNextRequest(ops, **flags)
 
-    def test_the_multitrack_refusal_exits_two_and_carries_no_error_or_ok_leak(self):
+    def test_the_multitrack_refusal_exits_two_and_says_why_in_its_own_words(self):
         code, stdout, _err, axi, ops = self.drive(list(TWO_TRACK_LANE))
         self.assertEqual(code, 2)
         self.assertIs(axi.get("ok"), False)
@@ -366,11 +366,12 @@ class NextOutputStaysByteIdenticalTest(_NextVerbTestBase):
         self.assertEqual(axi.get("tracks"), ["track-1", "track-2"])
         self.assertEqual(axi.get("totalCount"), 2)
         self.assertNotIn("decision", axi)
-        self.assertNotIn(
-            "error", axi,
-            "AC9: today's refusal carries no bare `error` key at the axi "
-            "envelope level — GREEN must not blindly relay the route's "
-            "`fail()` wrapper string into the projected fields")
+        self.assertEqual(
+            axi.get("error"), "2 live track(s): track-1, track-2",
+            "a refusal says why in its own words, the live tracks: never the "
+            "route's `fail()` wrapper string")
+        self.assertNotIn("next --track <n> required", stdout,
+                         "AC9: the route's own `fail()` string never leaks")
         self.assertTrue(stdout.startswith("axi:"))
         self.assertNextRequest(ops)
 
