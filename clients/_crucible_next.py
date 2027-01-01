@@ -461,6 +461,46 @@ def plain_line(line, error=None):
     return line[:match.start(1)] + str(said)
 
 
+#: Where a plain line says why it was refused: its `error=`, else what
+#: follows `ERROR: `, else what follows the ` — ` of a line saying `ok=False`.
+_LINE_REASONS = (_PLAIN_LINE_ERROR, re.compile(r"\bERROR: (.+)$", re.S),
+                 re.compile(r"\bok=False\b.*? — (.+)$", re.S))
+
+
+def said_why(ok, fields, line):
+    """`fields`, a refusal's, with the `error` its plain `line` gives when
+    they carry none or an empty one: every refusal of every verb says why in
+    its `error`. Any other answer's as they are."""
+    if ok is not False or str(fields.get("error") or "").strip() or not line:
+        return fields
+    for pattern in _LINE_REASONS:
+        match = pattern.search(line)
+        if match and match.group(1).strip():
+            return {**fields, "error": match.group(1).strip()}
+    return fields
+
+
+def refusal_words(answer):
+    """`{error: the board's words}` when `answer`, the board's, refused;
+    `{}` when it did not."""
+    if answer.get("ok"):
+        return {}
+    return {"error": answer.get("error") or "the board refused the call"}
+
+
+def close_refusal(answer, agent):
+    """What `cr-close` says when the board refused to close the plan: the
+    board's words as `error`, and what puts it right, `cycle-done` of the
+    first cycle still open with the caller's id; with none named, no line of
+    its own, so the refusal's read (`plans`) follows."""
+    open_cycles = [c for c in answer.get("openCycleIds") or [] if c is not None]
+    words = f"cycle-done {shell_word(open_cycles[0])}" if open_cycles else None
+    if words and agent:
+        words += f" {shell_option('--agent', agent)}"
+    return {"error": answer.get("error") or "the board refused to close the plan",
+            "help": [f"{words} — the cycle still open, then cr-close again"] if words else []}
+
+
 # ── Filling a command ───────────────────────────────────────────────────────
 
 _PLACEHOLDER = re.compile(r"<[^<>]+>")

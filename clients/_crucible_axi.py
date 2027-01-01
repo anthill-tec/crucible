@@ -1140,6 +1140,7 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
     if board_help is not None and not ok:
         result_fields = {**result_fields, "help": board_help}
         warnings.append(unknown_project_warning())
+    result_fields = _NEXT.said_why(ok, result_fields, legacy_line)
     note_emitted_run_counts(result_fields)
     axi = axi_object(verb, ok, result_fields, context, warnings)
     forget_requests()
@@ -5016,16 +5017,14 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if len(open_plans) == 0:
         legacy = ("[crucible] ERROR: no OPEN plan to close"
                   + (f" for cr={args.cr}" if args.cr else ""))
-        ops.emit("cr-close", False,
-                 {"commit": args.commit, "help": HELP_STEPS["cr-close"]},
+        ops.emit("cr-close", False, {"commit": args.commit, "help": []},
                  ops.context(project_dir, cr=args.cr), [], legacy)
         return 1
     if len(open_plans) > 1:
         names = ", ".join(f"{p.get('cr')} (plan {p.get('planId')})" for p in open_plans)
         legacy = (f"[crucible] ERROR: {len(open_plans)} open plans — ambiguous cr-close. "
                   f"Pass --cr to pick one of: {names}")
-        ops.emit("cr-close", False,
-                 {"commit": args.commit, "help": HELP_STEPS["cr-close"]},
+        ops.emit("cr-close", False, {"commit": args.commit, "help": []},
                  ops.context(project_dir), [], legacy)
         return 1
     plan = open_plans[0]
@@ -5068,7 +5067,7 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
         result_fields["lateSpecEdits"] = late
     result_fields["help"] = HELP_STEPS["cr-close"]
     if not ok:
-        ops.emit("cr-close", False, result_fields,
+        ops.emit("cr-close", False, {**result_fields, **_NEXT.close_refusal(resp, agent_id)},
                  ops.context(project_dir, cr=cr_label), warnings, legacy)
         return 1
     # §S4c / AC 141 — a SUCCESSFUL close emits a cr-merged milestone marker
@@ -5406,7 +5405,7 @@ def cmd_unregister(args, project_dir, ops, *, unregister_fn=None,
               if legacy_format else
               f"unregister: ok={resp.get('ok', False)} agent={agent_id}")
     ops.emit("unregister", ok,
-             {"agent": agent_id, "help": HELP_STEPS["unregister"]},
+             {"agent": agent_id, "help": HELP_STEPS["unregister"], **_NEXT.refusal_words(resp)},
              ops.context(project_dir, agent_id=agent_id), [], legacy)
     return 0 if ok else 1
 
