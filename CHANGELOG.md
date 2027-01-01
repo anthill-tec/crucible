@@ -67,8 +67,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
 - **A click the page gives itself right after a pull of the Timeline is no longer lost** (CR-CRU-338). A pull still
   swallows the click its own release makes.
 - **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
-  (CR-CRU-338). A tab left open on a scope with a session still at work now runs on to now as a freshly opened tab does,
-  past an agent the page ends as lost, with no extra reads. Far out, a CR is drawn as a whole by all its records (runs,
+  (CR-CRU-338). A tab left open now says at each moment what a freshly opened tab says. When an agent's time to be
+  lost comes, the page asks the board once, for the stretch about now and the scope's extent, and the board's answer
+  decides: an agent still at work stays running, and a read that fails ends nobody. Between those moments nothing is
+  read. A fitted scope stays fitted: it follows now while its records reach now, and stands at their extent once they
+  don't. Far out, a CR is drawn as a whole by all its records (runs,
   cycles and state changes too, not its sessions alone), so a CR built before sessions were kept is one shape per role
   that ran for it, of unknown cost; a shape's card sums its states. A lane stands while something of it is on show or it
   has a session in the scope picked, and a lane with no session says `cost unknown`. The CR, wave and release lists
