@@ -5259,6 +5259,7 @@
       const f = open.facts();
       const part = (name, ...children) => div({ "data-testid": `goal-card-${name}`, class: `app-goal-card-${name}` }, ...children);
       goalCardEl.setAttribute("data-goal", f.goal);
+      goalCardEl.setAttribute("data-summary", f.summary);
       goalCardEl.replaceChildren(
         ...[
           part("name", bdi(f.goal)),
