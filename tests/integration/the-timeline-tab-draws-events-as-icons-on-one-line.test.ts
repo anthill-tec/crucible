@@ -35,7 +35,7 @@ import { actThenSettle, unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
 import { NOW, RELEASE, TIMELINE_PATH, all, choose, defaultQueue, mountTimeline, squash, view, type QueueRow, type TimelineBoard } from "../helpers/timeline-tab-board";
 import { DAY, HOUR, MINUTE, ORCH, ORCH_LANE, T, clockIn, defaultExtents, defaultRecords, type EventRec, type GateRec, type Records } from "../helpers/timeline-tab-records";
-import { measureTheView } from "../helpers/timeline-line";
+import { VIEW_WIDTH, measureTheView } from "../helpers/timeline-line";
 import { after, card, cards, clickOn, focusOn, pressKey } from "../helpers/timeline-card";
 
 beforeEach(() => {
@@ -58,6 +58,10 @@ function icons(lane = ORCH_LANE): HTMLElement[] {
   const el = all("timeline-lane").find((l) => l.getAttribute("data-lane") === lane);
   return el === undefined ? [] : FLAG_MARKS.flatMap((t) => Array.from(el.querySelectorAll<HTMLElement>(`[data-testid="${t}"]`)));
 }
+/** The number a joined icon draws for `n` events: its digits, 99+ from a hundred on. */
+const numberOf = (n: number): string => (n >= 100 ? "99+" : String(n));
+/** What an icon draws, px, by the page's own arithmetic: 14 for the icon, and for a joined one a gap of 4 and its number at 7.2 px a character. */
+const drawnPx = (numberText: string | null): number => (numberText === null ? 14 : 14 + 4 + 7.2 * numberText.length);
 const countOf = (el: Element): number => (el.getAttribute("data-testid") === "timeline-flags" ? Number(el.getAttribute("data-count")) : 1);
 function laneHeight(lane = ORCH_LANE): number {
   const el = all("timeline-lane").find((l) => l.getAttribute("data-lane") === lane);
@@ -215,17 +219,20 @@ describe("with the board's own numbers the lane is one line of icons higher at e
     for (const j of joined) {
       const n = Number(j.getAttribute("data-count"));
       expect(n).toBeGreaterThanOrEqual(2);
-      expect(squash(j.querySelector('[data-testid="timeline-flags-count"]'))).toBe(String(n));
+      expect(squash(j.querySelector('[data-testid="timeline-flags-count"]'))).toBe(numberOf(n));
     }
     const busy = joined.filter((j) => Number(j.getAttribute("data-at")) >= BUSY_DAY && Number(j.getAttribute("data-at")) < BUSY_DAY + DAY);
     expect(busy.length).toBeGreaterThan(0);
     // The busy day's eighth flags are failed gates: a group holding one shows it.
     const failedAt = boardEvents().gates.filter((g) => g.outcome === "failed" && g.at >= BUSY_DAY && g.at < BUSY_DAY + DAY).map((g) => g.at);
-    const v = view();
-    const reach = (14 * (v.until - v.since)) / 1_000;
+    // A group holds the flags from its first up to the next icon's first.
+    const starts = icons()
+      .map((i) => Number(i.getAttribute("data-at")))
+      .sort((a, b) => a - b);
     for (const j of busy) {
       const first = Number(j.getAttribute("data-at"));
-      const holdsFailed = failedAt.some((at) => at >= first && at < first + reach);
+      const next = starts.find((at) => at > first) ?? Infinity;
+      const holdsFailed = failedAt.some((at) => at >= first && at < next);
       if (holdsFailed) expect(j.getAttribute("data-icon")).toBe("gate-failed");
     }
     await unmountUi();
@@ -234,6 +241,48 @@ describe("with the board's own numbers the lane is one line of icons higher at e
     const onTheDay = icons().filter((i) => Number(i.getAttribute("data-at")) >= BUSY_DAY && Number(i.getAttribute("data-at")) < BUSY_DAY + DAY);
     expect(onTheDay).toHaveLength(40);
     expect(onTheDay.every((i) => i.getAttribute("data-testid") !== "timeline-flags")).toBe(true);
+  });
+});
+
+describe("events join by what they draw, so no number stands on the next icon", () => {
+  /** The icons on the orchestrator's line, in time order, each from its left edge as far as it draws. */
+  function drawnSpans(): Array<{ at: number; from: number; to: number; number: string | null }> {
+    return icons()
+      .map((el) => {
+        const centre = (parseFloat(el.style.left) / 100) * VIEW_WIDTH;
+        const count = el.querySelector('[data-testid="timeline-flags-count"]');
+        const number = el.getAttribute("data-testid") === "timeline-flags" ? squash(count) : null;
+        return { at: Number(el.getAttribute("data-at")), from: centre - 7, to: centre - 7 + drawnPx(number), number };
+      })
+      .sort((a, b) => a.at - b.at);
+  }
+
+  test("at ten days, with 90 rulings and 23 gates, each icon stands at least 3 px past what the one before draws, and the numbers with the lone icons make 113", async () => {
+    await openAt("release", on);
+    const spans = drawnSpans();
+    expect(spans.length).toBeGreaterThan(1);
+    for (let i = 1; i < spans.length; i++) {
+      const gap = spans[i]!.from - spans[i - 1]!.to;
+      expect(gap, `the icon at ${spans[i]!.at} stands ${gap.toFixed(2)} px past what the one at ${spans[i - 1]!.at} draws (${spans[i - 1]!.number ?? "alone"})`).toBeGreaterThanOrEqual(3 - 1e-6);
+    }
+    expect(spans.reduce((n, s) => n + (s.number === null ? 1 : Number(s.number)), 0)).toBe(113);
+  });
+
+  test("a hundred and one events at one moment are one icon that draws 99+, and ninety-nine one that draws 99", async () => {
+    for (const [n, drawn] of [
+      [101, "99+"],
+      [99, "99"],
+    ] as const) {
+      const b = tenDays(false);
+      b.records.events = Array.from({ length: n }, (_, i) => ({ id: 7_000 + i, type: "ruling", reporter: ORCH, lane: ORCH_LANE, at: T + 60 * MINUTE, text: `ruling ${i}` }));
+      await mountTimeline(b, TIMELINE_PATH, on, measureTheView);
+      const drawnIcons = icons();
+      expect(drawnIcons.map((i) => i.getAttribute("data-testid")), `${n} at one moment`).toEqual(["timeline-flags"]);
+      expect(drawnIcons[0]!.getAttribute("data-count")).toBe(String(n));
+      expect(squash(drawnIcons[0]!.querySelector('[data-testid="timeline-flags-count"]')), `${n} at one moment`).toBe(drawn);
+      await unmountUi();
+      restoreEventSource();
+    }
   });
 });
 
