@@ -75,7 +75,9 @@ NO_WORDS = ("", "   ", "\t")
 
 #: The help an event's answer carries: the board's address lines are left
 #: out, and the client names the verb that reads beside it.
-RECORDED_HELP = ["quota — a provider plan's windows, as reported"]
+RECORDED_HELP = ["quota --provider <provider> --plan <plan> --window <window> --used-percent "
+                 f"<percent> --resets-at <ms> --agent {REPORTER} — a provider plan's windows, "
+                 "as reported"]
 
 
 class _EventDriveCase(unittest.TestCase):
