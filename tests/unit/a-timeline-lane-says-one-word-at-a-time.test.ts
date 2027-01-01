@@ -1,13 +1,15 @@
 // A lane of the Timeline says one word at a time: no two of its words' spans
 // overlap, whichever CRs its sessions belong to. Between two sessions on
 // record it is *idle*; *not started* only before the lane's first session or
-// run on record in the scope's stretch; *done*, *abandoned* or *end unknown*
-// only after its last.
+// run on record in the scope's stretch, whatever it did before the stretch
+// began; *done*, *abandoned* or *end unknown* only after its last.
 //
 // The pure functions of public/app-logic.mjs the lane's words come from:
 // `timelineLaneWords` (not started, and the word after the last session) and
 // `timelineIdleSpells` (idle between sessions), over the lane's sessions on
-// record. The first case is a real one: the GREEN lane of `?cr=CR-CRU-342`
+// record, and `timelineLaneSays`, every word of the lane one at a time, which
+// the chart's lane and the line's word at a moment (`timelineLaneWordAt`)
+// both read, so that the two say the same. The first case is a real one: the GREEN lane of `?cr=CR-CRU-342`
 // on 29 December, where a session of another CR (CR-CRU-343) ran to 19:47,
 // the scope ended at 20:38, and the next session, of CR-CRU-343 again, began
 // at 21:14: the lane said *done* and *idle* over the same stretch.
@@ -28,15 +30,20 @@ interface Word {
   end: number;
 }
 
-// `timelineLaneWords` is the page's; the declarations in public/app-logic.d.mts
-// don't carry it yet, so it is reached through the module itself.
-const laneWords = (L as unknown as { timelineLaneWords: (s: Session[], scope: { first: number; last: number }, now: number, runs?: Array<{ at: number }>) => Word[] }).timelineLaneWords;
-const idleSpells = (sessions: Session[], now: number): Word[] => L.timelineIdleSpells(sessions as never, now).map((s) => ({ word: "idle", start: s.start, end: s.end }));
+const laneWords = (sessions: Session[], scope: { first: number; last: number }, now: number, runs: Array<{ at: number }> = []): Word[] =>
+  L.timelineLaneWords(sessions as never, scope, now, runs);
 
-/** Every word of the lane within the scope, idle among them. */
+/** Every word of the lane within the scope, idle among them, as the chart draws them. */
 function lanesWords(sessions: Session[], scope: { first: number; last: number }, now: number, runs: Array<{ at: number }> = []): Word[] {
   const inScope = (w: Word) => w.start < scope.last && w.end > scope.first;
-  return [...laneWords(sessions, scope, now, runs), ...idleSpells(sessions, now).filter(inScope)].sort((a, b) => a.start - b.start || a.end - b.end);
+  return L.timelineLaneSays(sessions as never, scope, now, runs).filter(inScope);
+}
+
+/** The lane's word at `at` as the chart draws it: null where it says nothing, a session at work. */
+function lanesWordAt(sessions: Session[], scope: { first: number; last: number }, at: number, now: number, runs: Array<{ at: number }> = []): string | null {
+  const says = lanesWords(sessions, scope, now, runs);
+  const idle = says.find((w) => w.word === "idle" && at >= w.start && at < w.end);
+  return idle?.word ?? says.find((w) => w.word !== "idle" && at >= w.start && at <= w.end)?.word ?? null;
 }
 
 /** The pairs of words whose spans overlap. */
@@ -120,7 +127,7 @@ describe("a lane says one word at a time, whichever CRs its sessions belong to",
     ]);
   });
 
-  test("a lane whose session of another CR ended before the scope's stretch says idle, not not started, up to its first session in it", () => {
+  test("a lane whose session of another CR ended before the scope's stretch says not started up to its first session in it, whatever it did before", () => {
     const sessions = [
       { id: "x", lane: "role:RED", cr: "CR-X", startedAt: 0, endedAt: 3, status: "done" },
       { id: "y", lane: "role:RED", cr: "CR-Y", startedAt: 10, endedAt: 40, status: "done" },
@@ -128,6 +135,26 @@ describe("a lane says one word at a time, whichever CRs its sessions belong to",
     const scope = { first: 5, last: 40 };
     const words = lanesWords(sessions, scope, 100);
     expect(overlaps(words), "no two words overlap").toEqual([]);
-    expect(words, "idle from the earlier session to the first in the stretch, and nothing more").toEqual([{ word: "idle", start: 3, end: 10 }]);
+    expect(words, "not started from the scope's start to its first session in the stretch, and nothing more").toEqual([{ word: "not-started", start: 5, end: 10 }]);
+  });
+
+  test("the GREEN lane of CR-CRU-342 and the line's word say the same at ten moments of its stretch", () => {
+    const moments: Array<readonly [number, string | null]> = [
+      [CR342.first + 3_600_000, "not-started"],
+      [1798552316796 - 1000, "not-started"],
+      [1798552600000, null],
+      [1798552990000, "idle"],
+      [1798558500000, null],
+      [1798562000000, "idle"],
+      [1798573620299, "idle"],
+      [1798574400000, "idle"],
+      [1798576000000, "idle"],
+      [CR342.last, "idle"],
+    ];
+    for (const [at, said] of moments) {
+      const line: string | null = L.timelineLaneWordAt(GREEN_SESSIONS as never, CR342, at, READ_AT, GREEN_RUNS);
+      expect(line, `at ${new Date(at).toISOString()} the line says ${said}`).toBe(said);
+      expect(lanesWordAt(GREEN_SESSIONS, CR342, at, READ_AT, GREEN_RUNS), `at ${new Date(at).toISOString()} the lane says what the line says`).toBe(line);
+    }
   });
 });
