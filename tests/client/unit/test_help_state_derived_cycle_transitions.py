@@ -240,7 +240,7 @@ class _StateDerivedHelpBehaviorMixin(_MixinBase):
             help_list, ["cr-close --commit <sha> --agent test-agent", "status",
                         "cycle-add <label> --plan plan-open-2 --kind fix --agent test-agent "
                         "— one more cycle, a fix",
-                        "pre-merge-gate --agent test-agent — the gate before the merge"],
+                        "pre-merge-gate --agent test-agent --cycle 221 — the gate before the merge"],
             f"§S1: cycle-done closing the LAST cycle (no cycle remains "
             f"pending/active) must name `cr-close --commit <sha>`; "
             f"got help={help_list!r}. (May already pass today -- the static "
