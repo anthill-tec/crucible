@@ -45,8 +45,14 @@ from tests.client.a_cr_closes_on_its_gate_result_helpers import (
 #: refusal points at.
 LATER_CYCLE = 702
 
-SCOPED_GATE_FORM = "pre-merge-gate --scope --agent <agentId> --cycle <id>"
-FULL_GATE_FORM = "pre-merge-gate --agent <agentId> --cycle <id>"
+def scoped_gate_form(cr):
+    """The scoped gate a refusal offers, under the closer's own `--agent`."""
+    return f"pre-merge-gate --scope --agent {cr}-closer --cycle <id>"
+
+
+def full_gate_form(cr):
+    """The full gate a refusal offers, under the closer's own `--agent`."""
+    return f"pre-merge-gate --agent {cr}-closer --cycle <id>"
 
 
 def no_gate_result_error(cr):
@@ -64,10 +70,10 @@ class _NoGateResultRefusal(CloseOnGateResultCase):
         self.assertNotIn("full", error.lower(),
                          f"{self.CLIENT}: the refusal names no full-gate "
                          f"requirement; error={error!r}")
-        self.assertIn(SCOPED_GATE_FORM, help_[0] if help_ else "",
+        self.assertIn(scoped_gate_form(cr), help_[0] if help_ else "",
                       f"{self.CLIENT}: the help names the scoped gate first; "
                       f"help={help_!r}")
-        full_at = [i for i, line in enumerate(help_) if FULL_GATE_FORM in line]
+        full_at = [i for i, line in enumerate(help_) if full_gate_form(cr) in line]
         accept_at = [i for i, line in enumerate(help_) if ACCEPT_FLAG in line]
         self.assertEqual(len(full_at), 1,
                          f"{self.CLIENT}: the help names the full gate once; "

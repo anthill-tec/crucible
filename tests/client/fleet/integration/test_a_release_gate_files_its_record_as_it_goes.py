@@ -60,6 +60,7 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     stopped_run,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
+    AGENT,
     FIX_SUBJECT,
     FULL_WAIT_SECONDS,
     RELEASE,
@@ -359,7 +360,7 @@ class AReattachingGateKeepsTheFindingsFiledForItsRunTest(RecordFilingCase):
                 self.assertIn("database is locked", str(axi.get("error")), where)
                 self.assertEqual([str(h) for h in axi.get("help") or []
                                   if f"release-gate --release {RELEASE} --agent" in str(h)],
-                                 [f"release-gate --release {RELEASE} --agent <agentId>"], where)
+                                 [f"release-gate --release {RELEASE} --agent {AGENT}"], where)
                 self.assertEqual([c["argv"] for c in self.calls() if is_run(c)], [], where)
                 self.assertEqual(self.filings(), [], where)
 
