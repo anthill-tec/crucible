@@ -163,7 +163,8 @@ NEXT_STEPS = {
                        "an agent bound to the cycle",
                        "checkpoint --cr <cr> — a pause, the plan kept"),
     "cycle-done": ("cycle-add <label> --plan <plan> --kind fix — one more cycle, a fix",
-                   "pre-merge-gate --agent <agentId> — the gate before the merge"),
+                   "pre-merge-gate --agent <agentId> --cycle <id> — the gate before "
+                   "the merge"),
     "cycle-add": ("cycle-skip <id> --reason <reason> --cause <spec-design|gap-analysis> "
                   "--spec-ref <ref> — when the cycle is not needed",
                   "plan-backfill --wave <n> — only for a plan filed before the board "
@@ -346,7 +347,10 @@ def held_values(axi):
                                + [row.get("activeCycleId") for row in _rows(axi.get("plans"))]
                                + [row.get("id") for row in cycles
                                   if row.get("status") == "active"]
-                               + [axi.get("cycle") if verb == "cycle-activate" and ok
+                               # the cycle just activated, or just done: the
+                               # one its gate is bound to
+                               + [axi.get("cycle")
+                                  if verb in ("cycle-activate", "cycle-done") and ok
                                   else None]),
         # A plan just filed holds its cycles, every one of them pending.
         "pending-cycle": _first([row.get("id") for row in cycles
@@ -890,6 +894,60 @@ def chain_lines(verb, axi, verbs, present, called):
     return added
 
 
+#: The verb of the gate a CR closes on.
+_GATE = "pre-merge-gate"
+
+#: The statuses of a cycle that is still to run or running.
+_UNDONE = ("pending", "active")
+
+
+def _after_a_passing_gate(verb, axi, lines, verbs, called):
+    """`lines`, a passing gate's, with its `cycle-done <id>` said by the
+    state of the gate's cycle: `cycle-done <that id>` while it is active;
+    the CR's `cr-close` in its place once it is done and its plan holds no
+    other cycle to run. The cycle is the call's `--cycle`, else the binding
+    its pre-flight read; its state and CR are read once, within a bound
+    (`_gate_cycle_plan`). Any other answer's lines as they are."""
+    at = next((i for i, line in enumerate(lines)
+               if _head_words(line)[:1] == ["cycle-done"]), None)
+    if verb != _GATE or axi.get("ok") is not True or at is None or "cr-close" not in verbs:
+        return lines
+    cycle = call_options(called).get("--cycle")
+    if cycle is None and _core is not None:
+        cycle = _core._bound_cycle_id(_core.preflight_agents,
+                                      call_options(called).get("--agent"))[1]
+    plan = _gate_cycle_plan(axi, cycle) if cycle is not None else None
+    if plan is None:
+        return lines
+    states = {str(c.get("id")): c.get("status") for c in _rows(plan.get("cycles"))}
+    if states.get(str(cycle)) == "active":
+        lines[at] = f"cycle-done {shell_word(cycle)}"
+    elif plan.get("cr") and not any(status in _UNDONE for status in states.values()):
+        lines[at] = (f"cr-close --commit <sha> --cr {shell_word(plan['cr'])} — the CR's "
+                     f"close, on this gate")
+    return lines
+
+
+def _gate_cycle_plan(axi, cycle):
+    """The open plan holding `cycle`, read from the board within the
+    pre-flight's bound, the read no part of the call; None when it is not
+    answered or holds no such cycle."""
+    key = (axi.get("context") or {}).get("projectKey") if isinstance(
+        axi.get("context"), dict) else None
+    if _core is None or not key:
+        return None
+    try:
+        base = _core.resolve_base_url()
+    except (_core.BoardUndeclared, OSError, ValueError):
+        return None
+    answer = _core._CALLER._get(
+        base, f"{_core.plans_path(key)}?status={_core.PLANS_STATUS_OPEN}",
+        _core.PREFLIGHT_TIMEOUT_S)
+    return next((plan for plan in _rows((answer or {}).get("plans"))
+                 if any(str(c.get("id")) == str(cycle) for c in _rows(plan.get("cycles")))),
+                None)
+
+
 def _tiers_line(verbs):
     """One line naming each tier the client has, whatever the project
     declares: where each is found, its run refused until its target is
@@ -961,6 +1019,7 @@ def completed_lines(axi, verbs, called):
     lines, own = _translated([str(line) for line in axi.get("help") or []], verbs,
                              verb)
     lines = [line for line in lines if line in own or not repeats_call(line, called, True)]
+    lines = _after_a_passing_gate(verb, axi, lines, verbs, called)
     if _chains(axi, verbs, told, called):
         chain = chain_lines(verb, axi, verbs, lines, called)
         if not lines and not chain and refused(axi):
@@ -1046,12 +1105,46 @@ def _filled(lines, own, verb, axi, verbs, called):
     filled = []
     for line in lines:
         mine, values = line in own, callers
+        line = _the_call_less(line, verbs, called)
         if orchestrator and _head_words(line)[:1] and \
                 _head_words(line)[0] in _ORCHESTRATOR_CALLS:
             values = {**callers, "agent": orchestrator}
             line = _said_to_be_the_orchestrators(line)
         filled.append((fix_line(line, verbs, values, options, mine), mine))
     return filled
+
+
+#: A line that says to drop one of the call's options, and names the command
+#: to run without it after a colon ("or drop --scope to run the full gate:
+#: pre-merge-gate --agent <agentId>").
+_DROP = re.compile(r"\bdrop (--[\w-]+)\b[^:]*: (\S+)")
+
+
+def _the_call_less(line, verbs, called):
+    """`line`, when it says to drop one of the options the call was given
+    and names the command that runs without it, with each other option of
+    the call that command's verb takes and does not name yet: the call
+    itself, less that option. Any other line as it is."""
+    head, dash, tail = line.partition(" — ")
+    match = _DROP.search(head)
+    if match is None or match.group(1) not in called:
+        return line
+    dropped, verb = match.groups()
+    target, own = verbs.get(verb), verbs.get(called[0])
+    if target is None or own is None:
+        return line
+    named = {w.split("=", 1)[0] for w in _shell_words(head[match.start(2):])}
+    words, added, i = called[1:], [], 0
+    while i < len(words):
+        flag, eq, _value = words[i].partition("=")
+        action = own._option_string_actions.get(flag)
+        takes = not eq and _takes_value(action) and i + 1 < len(words)
+        group = words[i:i + 2] if takes else words[i:i + 1]
+        i += len(group)
+        if (flag.startswith("--") and flag != dropped and flag not in named
+                and flag in target._option_string_actions):
+            added.append(shell_option(flag, group[1]) if takes else group[0])
+    return " ".join([head, *added]) + dash + tail
 
 
 #: The variable that names the project's orchestrator by its agent id.
