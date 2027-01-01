@@ -8806,14 +8806,17 @@
     // A view fitted to its scope stays fitted, as a tab opened fresh fits it:
     // following now while the scope's records reach it, standing at their
     // extent once they no longer do. What the fit brings in ahead of what is
-    // known is the stream's to bring, with no read.
+    // known is the stream's to bring, with no read. It is fitted anew only
+    // once an edge would move by half a pixel or more at its width: short of
+    // that the chart would be drawn again to move nothing on screen.
     function timelineRefit(now = Date.now()) {
       const view = tlView.val;
       if (view === null || tlScope.val === null || tl.fitView !== view) return;
       const extent = tlScopeExtent();
       if (extent === null) return;
       const next = L.timelineFitView(extent);
-      if (next.since === view.since && next.until === view.until) return;
+      const halfPx = (view.until - view.since) / tlViewPx / 2;
+      if (Math.abs(next.since - view.since) < halfPx && Math.abs(next.until - view.until) < halfPx) return;
       if (tlReachesNow(next, now)) {
         const reach = next.until + Math.floor((next.until - next.since) / 2);
         if (tl.ahead === null) {
@@ -11362,7 +11365,7 @@
       // day.
       // While one CR is fitted, the minutes run all the way across.
       const crExtent = scope !== null && scope.kind === "cr" ? extent : null;
-      const crFitted = crExtent !== null && tlIsFitted(view, crExtent);
+      const crFitted = crExtent !== null && (tlFittedByRecord(view) || tlIsFitted(view, crExtent));
       const ticks = L.timelineAxisTicks(since, until, boardZone(), crExtent?.first);
       const Tick = (t) => {
         const within = crExtent !== null && t.at >= crExtent.first && (crFitted || t.at <= crExtent.last);
@@ -11472,6 +11475,8 @@
     };
     const TimelineSummary = () => {
       void tlRev.val;
+      // It tells the time: it goes on with the clock, the view moved or not.
+      void tickNow.val;
       const view = tlView.val;
       const scope = tlScope.val;
       const extent = tlScopeExtent();
@@ -11483,10 +11488,10 @@
       // What is on show: the scope fitted; the whole release, zoomed out to
       // it; else the part of the scope in view, or the view where none is.
       const widest = tlWidestRelease();
-      const asRelease =
-        !tlIsFitted(view, extent) && widest !== null && widest.fitted.since === view.since && widest.fitted.until === view.until;
+      const scopeFitted = tlFittedByRecord(view) || tlIsFitted(view, extent);
+      const asRelease = !scopeFitted && widest !== null && widest.fitted.since === view.since && widest.fitted.until === view.until;
       const shownScope = asRelease ? { kind: "release", release: widest.release } : scope;
-      const fitted = asRelease || tlIsFitted(view, extent);
+      const fitted = asRelease || scopeFitted;
       const reach = asRelease ? widest.extent : extent;
       const inView = { first: Math.max(view.since, reach.first), last: Math.min(view.until, reach.last) };
       const shown = fitted ? reach : inView.last > inView.first ? inView : { first: view.since, last: view.until };
