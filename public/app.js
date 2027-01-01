@@ -10915,7 +10915,12 @@
         for (const c of cycles) {
           if (!pointIn(c.startedAt) || far.has(c.cr)) continue;
           const tag = `${c.cycleId} ${c.kind}`;
-          names.push({ kind: "cycle", c, at: c.startedAt, left: pxOf(c.startedAt), right: pxOf(c.startedAt) + 4 + tag.length * TL_CHAR_PX });
+          // A name near the view's right edge stands back from it, whole, its
+          // line where it was; `back` is how far it stands back.
+          const at = pxOf(c.startedAt);
+          const wide = 4 + tag.length * TL_CHAR_PX;
+          const back = Math.max(0, Math.min(at, at + wide - (tlViewPx - 2)));
+          names.push({ kind: "cycle", c, at: c.startedAt, back, left: at - back, right: at + wide - back });
         }
       }
       for (const m of merges) {
@@ -10928,7 +10933,9 @@
         const tag = `✓ ${m.cr} merged`;
         const wide = tag.length * TL_CHAR_PX + 4;
         const flip = pxOf(m.at) - wide < 0;
-        names.push({ kind: "merge", m, at: m.at, flip, left: flip ? pxOf(m.at) - 4 : pxOf(m.at) - wide, right: flip ? pxOf(m.at) + wide : pxOf(m.at) + 4 });
+        const right = flip ? pxOf(m.at) + wide : pxOf(m.at) + 4;
+        const back = Math.max(0, right - (tlViewPx - 2));
+        names.push({ kind: "merge", m, at: m.at, flip, back, left: (flip ? pxOf(m.at) - 4 : pxOf(m.at) - wide) - back, right: right - back });
       }
       names.sort((a, b) => a.left - b.left);
       const worded = names.filter((n) => n.quiet !== true);
@@ -11192,7 +11199,7 @@
                     tlOpenCycle(c);
                   },
                 },
-                span({ class: "app-tl-cycle-tag" }, `${c.cycleId} ${c.kind}`),
+                span({ class: "app-tl-cycle-tag", ...(n.back > 0 ? { style: `left:${4 - n.back}px` } : {}) }, `${c.cycleId} ${c.kind}`),
               ),
               tlCardOfCycle(c),
             ),
@@ -11210,7 +11217,12 @@
                   "aria-label": `${m.cr} merged ${tlAt(m.at, now)}`,
                   style: `left:${x(m.at)}%;top:${n.quiet === true ? 22 : lineTop}px`,
                 },
-                n.quiet === true ? "" : span({ class: "app-tl-merge-tag" }, `✓ ${m.cr} merged`),
+                n.quiet === true
+                  ? ""
+                  : span(
+                      { class: "app-tl-merge-tag", ...(n.back > 0 ? { style: n.flip === true ? `left:${4 - n.back}px` : `right:${n.back - 4}px` } : {}) },
+                      `✓ ${m.cr} merged`,
+                    ),
               ),
               tlCardOfMerge(m),
             ),
