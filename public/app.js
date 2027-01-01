@@ -11347,6 +11347,22 @@
       const scopeMs = reach.last - reach.first;
       const stretchMs = view.until - view.since;
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      // The CRs on show of which no session is on record: their actors and
+      // spend can't be known. With none known at all the summary says so; with
+      // some, it counts those it knows and how many CRs are without sessions.
+      const withSessions = new Set([...tl.sessions.values()].map((s) => s.cr));
+      const crsShown = new Set([...sessions, ...runs].map((r) => r.cr).filter((cr) => typeof cr === "string"));
+      if (shownScope.kind === "cr") crsShown.add(shownScope.cr);
+      const unknownCrs = [...crsShown].filter((cr) => !withSessions.has(cr)).length;
+      const actorsPart = () =>
+        actors === 0 && unknownCrs > 0
+          ? [span({ "data-testid": "timeline-summary-actors", "data-unknown": "true" }, "actors unknown"), " · ", span({ "data-testid": "timeline-summary-cost-unknown" }, "cost unknown")]
+          : [
+              span({ "data-testid": "timeline-summary-actors", "data-count": actors }, plural(actors, "actor", "actors")),
+              ...(unknownCrs > 0 && shownScope.kind !== "cr"
+                ? [" · ", span({ "data-testid": "timeline-summary-unknown-crs", "data-count": unknownCrs }, `${plural(unknownCrs, "CR", "CRs")} without sessions`)]
+                : []),
+            ];
       const parts = [span({ "data-testid": "timeline-summary-state" }, done ? "done" : "running"), " · "];
       if (stretchMs <= TL_CLOSE_MS) {
         // Close in: the minutes on show of the scope's, the runs in view, and
@@ -11371,14 +11387,10 @@
           " · ",
           span({ "data-testid": "timeline-summary-crs", "data-count": crs }, plural(crs, "CR", "CRs")),
           " · ",
-          span({ "data-testid": "timeline-summary-actors", "data-count": actors }, plural(actors, "actor", "actors")),
+          ...actorsPart(),
         );
       } else {
-        parts.push(
-          span({ "data-testid": "timeline-summary-length", "data-ms": lengthMs }, L.timelineLengthWords(lengthMs)),
-          " · ",
-          span({ "data-testid": "timeline-summary-actors", "data-count": actors }, plural(actors, "actor", "actors")),
-        );
+        parts.push(span({ "data-testid": "timeline-summary-length", "data-ms": lengthMs }, L.timelineLengthWords(lengthMs)), " · ", ...actorsPart());
       }
       if (spend.costs.length > 0) {
         parts.push(" · ");
