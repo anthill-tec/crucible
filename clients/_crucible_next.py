@@ -601,6 +601,12 @@ def fix_command(text, verbs, held, call_options, own=True):
     return " ".join(kept + rest)
 
 
+#: The verbs that read the board and answer without a caller's id on every
+#: client: a line naming one gains no `--agent`. The home view (`status`) takes
+#: its caller at the top level (`--agent <id>`).
+READS = frozenset({"status", "queue", "next", "plans", "history", "runs", "run",
+                   "landings", "activity", "release-notes"})
+
 #: What the board needs of a verb that its parser does not require:
 #: `{verb: ((the flags, any one of which will do), the value a line gives)}`.
 BOARD_NEEDS = {
@@ -618,9 +624,9 @@ def _board_needs(verb, subparser, given):
     flags, value = BOARD_NEEDS.get(verb, ((), None))
     if flags and not given.intersection(flags):
         needs.append((flags[0], value))
-    # The home view takes its caller at the top level (`--agent <id>`), never
-    # as `status`'s.
-    takes_agent = "--agent" in subparser._option_string_actions and verb != "status"
+    # A read answers without a caller's id, on every client, even where a
+    # client's common flags give it `--agent` (`READS`).
+    takes_agent = "--agent" in subparser._option_string_actions and verb not in READS
     if takes_agent and "--agent" not in given and not (
             verb in _SESSION_COMMANDS and "--session" in given):
         needs.append(("--agent", "<agentId>"))
@@ -668,9 +674,13 @@ def fix_line(line, verbs, held, call_options, own=True):
     line up to its ` — `, or what follows a `: ` in it, and each part in
     parentheses or backquotes."""
     head, dash, tail = line.partition(" — ")
-    if head.split(" ", 1)[0] in verbs:
-        head = fix_command(head, verbs, held, call_options, own)
+    fixed = fix_command(head, verbs, held, call_options, own) \
+        if head.split(" ", 1)[0] in verbs else head
+    if fixed != head:
+        head = fixed
     else:
+        # Words that begin with a verb ("run the gate …: pre-merge-gate …")
+        # are prose: the command is what follows a `: `.
         match = re.search(r"[:;] (.+)$", head)
         if match:
             head = head[:match.start(1)] + _fix_part(match.group(1), verbs, held,
@@ -847,8 +857,9 @@ def chain_lines(verb, axi, verbs, present, called):
     `cycle-done` with a later cycle still to run gains none: what follows it
     is that cycle. A tier the project declares no target for is left out,
     but in `scope`'s answer, which names every tier (`_tiers_line`)."""
-    if verb == "scope" and refused(axi):
-        # A project that cannot be scoped still has its tiers.
+    if refused(axi) and (verb == "scope" or (verb == "pre-merge-gate" and "--scope" in called)):
+        # A project that cannot be scoped still has its tiers; `scope` refuses
+        # as the scoped gate does, with the same help.
         return [line for line in [_tiers_line(verbs)] if line]
     if verb in _NO_CHAIN or refused(axi):
         return []
@@ -932,7 +943,8 @@ def _chains(axi, verbs, told, called):
     narrowed = "help" not in axi and any(
         word == "--fields" or word.startswith("--fields=") for word in called)
     return bool(verbs) and not any(word in told for word in _UNREACHED) and not (
-        narrowed or (_USAGE_REFUSED and called[:1] != ["scope"]))
+        narrowed or (_USAGE_REFUSED and called[:1] != ["scope"]
+                     and not (called[:1] == ["pre-merge-gate"] and "--scope" in called)))
 
 
 def completed_lines(axi, verbs, called):
