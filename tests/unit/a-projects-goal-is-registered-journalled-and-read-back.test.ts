@@ -496,6 +496,31 @@ describe("a goal that is no goal is refused, naming the field, and nothing is ke
     expect(listed.goals).toEqual([]);
     expect(listed.undescribed).toEqual(["speed"]);
   });
+
+  // The line a shell runs as printed: a plain word bare, any other value in
+  // single quotes, and one that begins with a dash given as `--id=<value>`.
+  const asWords: Array<[string, string]> = [
+    ["plain", "--id plain"],
+    ["my goal", "--id 'my goal'"],
+    ["-nope", "--id=-nope"],
+    ["-no pe", "--id='-no pe'"],
+    ["a$HOME", "--id 'a$HOME'"],
+    ["it's", `--id 'it'"'"'s'`],
+    ['say "so"', `--id 'say "so"'`],
+  ];
+
+  for (const [id, option] of asWords) {
+    test(`a withdrawal and a read of the goal ${JSON.stringify(id)}, never registered, offer its registering with ${option}`, async () => {
+      const b = await goalsBoard();
+      const line = `goal ${option} --promise "<words>" --agent <orchestrator> — register it first`;
+      const withdrawn = await postGoal(b, { goal: id, withdraw: true });
+      expectRefused(withdrawn, 404, id);
+      expect(withdrawn.body.help).toContain(line);
+      const read = await readGoalRaw(b, id);
+      expect(read.status).toBe(404);
+      expect(read.body.help).toContain(line);
+    });
+  }
 });
 
 describe("the live feed tells of a goal's change as it tells of the queue's", () => {
