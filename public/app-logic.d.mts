@@ -1127,6 +1127,12 @@ export declare function timelineSessionFacts(
 export declare const TIMELINE_FLAG_RANK: readonly string[];
 export type TimelineFlagLike = { kind: "event"; type: string; at: number } | { kind: "gate"; outcome: string; at: number };
 export declare function timelineFlagIcon(flag: TimelineFlagLike): string;
+export declare const TIMELINE_CHAR_PX: number;
+export declare const TIMELINE_ICON_PX: number;
+export declare const TIMELINE_ICON_NUMBER_GAP_PX: number;
+export declare const TIMELINE_ICON_CLEAR_PX: number;
+export declare function timelineFlagsNumber(n: number): string;
+export declare function timelineFlagsDrawnPx(n: number): number;
 export declare function timelineJoinFlags<F extends TimelineFlagLike>(
   flags: readonly F[],
   view: { since: number; until: number },

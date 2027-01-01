@@ -2325,6 +2325,13 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 /** The widest view, and the longest stretch one read asks for: 31 days. */
 export const TIMELINE_MOST_MS = 31 * DAY_MS;
+/** The page's width of one character of its words, px. */
+export const TIMELINE_CHAR_PX = 7.2;
+/** An event's icon, px wide; a joined icon's number stands this gap after it. */
+export const TIMELINE_ICON_PX = 14;
+export const TIMELINE_ICON_NUMBER_GAP_PX = 4;
+/** Closer than this to what a group of events draws, an icon joins it. */
+export const TIMELINE_ICON_CLEAR_PX = 3;
 /** The events' icons, the most pressing first. */
 export const TIMELINE_FLAG_RANK = ["gate-failed", "question", "ruling", "decision", "gate-passed", "note", "other"];
 /** The narrowest view: five minutes. */
@@ -2839,6 +2846,11 @@ if (typeof window !== "undefined") {
     timelineSessionFacts,
     TIMELINE_FLAG_RANK,
     timelineFlagIcon,
+    TIMELINE_CHAR_PX,
+    TIMELINE_ICON_PX,
+    TIMELINE_ICON_NUMBER_GAP_PX,
+    timelineFlagsNumber,
+    timelineFlagsDrawnPx,
     timelineJoinFlags,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
@@ -3441,19 +3453,31 @@ export function timelineFlagIcon(flag) {
   return "other";
 }
 
+/** The number a joined icon draws for `n` events: its digits, 99+ from a hundred on. */
+export function timelineFlagsNumber(n) {
+  return n >= 100 ? "99+" : String(n);
+}
+
+/** What a group of `n` events draws from its first's place, px: its icon, and for more than one a gap and its number. */
+export function timelineFlagsDrawnPx(n) {
+  if (n <= 1) return TIMELINE_ICON_PX;
+  return TIMELINE_ICON_PX + TIMELINE_ICON_NUMBER_GAP_PX + TIMELINE_CHAR_PX * timelineFlagsNumber(n).length;
+}
+
 /**
- * One lane's flags as drawn over `view` `widthPx` wide, in time order: by the
- * links' own rule, a flag joins the open group while it stands less than
- * `TIMELINE_JOIN_PX` after the group's first, whatever its kind; each group
+ * One lane's flags as drawn over `view` `widthPx` wide, in time order, in one
+ * walk: a flag joins the open group while its icon would stand closer than
+ * `TIMELINE_ICON_CLEAR_PX` to what that group draws so far (its icon, and its
+ * number once it holds more than one), whatever its kind; each group
  * `{ at, last, icon, flags }`, its icon the most pressing of its flags'.
  */
 export function timelineJoinFlags(flags, view, widthPx) {
-  const reach = TIMELINE_JOIN_PX * ((view.until - view.since) / Math.max(1, widthPx));
+  const msPerPx = (view.until - view.since) / Math.max(1, widthPx);
   const groups = [];
   let open = null;
   for (const flag of [...flags].sort((a, b) => a.at - b.at)) {
     const icon = timelineFlagIcon(flag);
-    if (open !== null && flag.at - open.at < reach) {
+    if (open !== null && flag.at - open.at < (timelineFlagsDrawnPx(open.flags.length) + TIMELINE_ICON_CLEAR_PX) * msPerPx) {
       open.flags.push(flag);
       open.last = flag.at;
       if (TIMELINE_FLAG_RANK.indexOf(icon) < TIMELINE_FLAG_RANK.indexOf(open.icon)) open.icon = icon;

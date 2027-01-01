@@ -9301,6 +9301,11 @@
     const TL_CARD_MOST_PX = 420;
     const TL_CARD_GAP_PX = 9;
     const TL_CARD_EDGE_PX = 4;
+    // Under this the chart's room is too low for any card; a card on a side
+    // with less than this room below and above stands beside its mark.
+    const TL_CARD_LEAST_ROOM_PX = 160;
+    const TL_CARD_LEAST_PX = 60;
+    const TL_CARD_SQUEEZE_PX = 16;
     const tlCardFills = new WeakMap();
     const tlCardFor = (el, fill) => {
       tlCardFills.set(el, fill);
@@ -9363,39 +9368,72 @@
       }
       return tlCard.el;
     };
-    // The card stands by `mark`, whole within the window, never over it:
-    // above where there is room, else below, else beside.
-    const tlCardPlace = (mark) => {
-      const card = tlCard.el;
+    // The chart's room for a card: from the foot of the switches' row (the
+    // key with it) to the top of the axis, across the pane; never over the
+    // scope bar, the switches, the key, the axis, the line's row or the
+    // slider. A room too low for any card reaches past the foot, never the top.
+    const tlCardRoom = () => {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      card.style.maxWidth = `${Math.min(TL_CARD_MOST_PX, vw - 2 * TL_CARD_EDGE_PX)}px`;
-      tlCard.body.style.maxHeight = `${Math.floor(vh / 2) - 2}px`;
+      const bar = document.querySelector(".app-tl-bar-key")?.getBoundingClientRect();
+      const axis = document.querySelector(".app-tl-axis")?.getBoundingClientRect();
+      const pane = document.querySelector('[data-testid="timeline-pane"]')?.getBoundingClientRect();
+      const top = (bar?.bottom ?? 0) + TL_CARD_EDGE_PX;
+      const foot = (axis?.top ?? vh) - TL_CARD_EDGE_PX;
+      return {
+        top,
+        bottom: foot - top < TL_CARD_LEAST_ROOM_PX ? vh - TL_CARD_EDGE_PX : foot,
+        left: Math.max(0, pane?.left ?? 0) + TL_CARD_EDGE_PX,
+        right: Math.min(vw, pane?.right ?? vw) - TL_CARD_EDGE_PX,
+      };
+    };
+    // The card stands by `mark`, whole within the chart, never over it:
+    // below where there is room, else above, else beside; where none holds it
+    // whole, on the roomier of below and above, scrolling within itself.
+    const tlCardPlace = (mark) => {
+      const card = tlCard.el;
+      const vh = window.innerHeight || 800;
+      const room = tlCardRoom();
+      const bodyMost = (px) => {
+        tlCard.body.style.maxHeight = `${Math.max(0, Math.floor(Math.min(px, vh / 2)) - 2)}px`;
+      };
+      card.style.maxWidth = `${Math.max(0, Math.min(TL_CARD_MOST_PX, room.right - room.left))}px`;
+      bodyMost(room.bottom - room.top);
       const r = mark.getBoundingClientRect();
-      const c = card.getBoundingClientRect();
+      let c = card.getBoundingClientRect();
       const w = c.width;
-      const h = c.height;
+      let h = c.height;
       const mid = r.left + r.width / 2;
-      const across = (x) => Math.min(Math.max(x, TL_CARD_EDGE_PX), Math.max(TL_CARD_EDGE_PX, vw - w - TL_CARD_EDGE_PX));
-      const down = (y) => Math.min(Math.max(y, TL_CARD_EDGE_PX), Math.max(TL_CARD_EDGE_PX, vh - h - TL_CARD_EDGE_PX));
+      const across = (x) => Math.min(Math.max(x, room.left), Math.max(room.left, room.right - w));
+      const down = (y) => Math.min(Math.max(y, room.top), Math.max(room.top, room.bottom - h));
+      const belowRoom = room.bottom - (r.bottom + TL_CARD_GAP_PX);
+      const aboveRoom = r.top - TL_CARD_GAP_PX - room.top;
+      // A card a few pixels higher than its side's room is held to it, so it
+      // still stands there, scrolling that little within itself.
       let side;
+      if (h <= belowRoom + TL_CARD_SQUEEZE_PX) side = "below";
+      else if (h <= aboveRoom + TL_CARD_SQUEEZE_PX) side = "above";
+      else if (Math.max(belowRoom, aboveRoom) >= TL_CARD_LEAST_PX) side = belowRoom >= aboveRoom ? "below" : "above";
+      else if (r.right + TL_CARD_GAP_PX + w <= room.right) side = "right";
+      else side = "left";
+      if ((side === "below" || side === "above") && h > (side === "below" ? belowRoom : aboveRoom)) {
+        bodyMost(side === "below" ? belowRoom : aboveRoom);
+        c = card.getBoundingClientRect();
+        h = c.height;
+      }
       let left;
       let top;
-      if (r.top - TL_CARD_GAP_PX - h >= TL_CARD_EDGE_PX) {
-        side = "above";
-        top = r.top - TL_CARD_GAP_PX - h;
-        left = across(mid - 20);
-      } else if (r.bottom + TL_CARD_GAP_PX + h <= vh - TL_CARD_EDGE_PX) {
-        side = "below";
+      if (side === "below") {
         top = r.bottom + TL_CARD_GAP_PX;
         left = across(mid - 20);
-      } else if (r.right + TL_CARD_GAP_PX + w <= vw - TL_CARD_EDGE_PX) {
-        side = "right";
+      } else if (side === "above") {
+        top = r.top - TL_CARD_GAP_PX - h;
+        left = across(mid - 20);
+      } else if (side === "right") {
         left = r.right + TL_CARD_GAP_PX;
         top = down(r.top + r.height / 2 - 20);
       } else {
-        side = "left";
-        left = Math.max(TL_CARD_EDGE_PX, r.left - TL_CARD_GAP_PX - w);
+        left = Math.max(room.left, r.left - TL_CARD_GAP_PX - w);
         top = down(r.top + r.height / 2 - 20);
       }
       card.setAttribute("data-side", side);
@@ -9709,7 +9747,7 @@
       other: "any other word",
     };
     // As wide as the join's reach, so icons that stand apart never overlap.
-    const TL_ICON_PX = 14;
+    const TL_ICON_PX = L.TIMELINE_ICON_PX;
     // A lane with events is one line of icons higher.
     const TL_ICON_LINE_PX = 20;
     const tlIconColour = (icon) => (TL_ICONS[icon] ?? TL_ICONS.other)[0];
@@ -10116,7 +10154,7 @@
         },
         TimelineIcon(group.icon),
         one === null
-          ? span({ "data-testid": "timeline-flags-count", class: "app-tl-icon-count", style: `color:${tlIconColour(group.icon)}` }, String(group.flags.length))
+          ? span({ "data-testid": "timeline-flags-count", class: "app-tl-icon-count", style: `color:${tlIconColour(group.icon)}` }, L.timelineFlagsNumber(group.flags.length))
           : "",
       );
       return tlCardFor(el, one === null ? tlCardOfFlags(group) : one.kind === "gate" ? tlCardOfGate(one) : tlCardOfEvent(one));
@@ -10282,7 +10320,7 @@
     let tlViewPx = 1100;
     // How far the lanes' room is scrolled down, kept as the chart is drawn again.
     let tlRoomTop = 0;
-    const TL_CHAR_PX = 7.2;
+    const TL_CHAR_PX = L.TIMELINE_CHAR_PX;
     // No line is drawn through words: each cycle's and merge's line, where
     // words stand across it, is drawn in parts that leave them clear: a
     // shape's words, a CR's name, a flag's, a lane's own word, a run's words

@@ -3885,7 +3885,7 @@ button.app-run-coverage:hover { color: var(--ink); }
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 14px;
   transform: translateX(-7px);
   font: 10px/14px var(--mono);
