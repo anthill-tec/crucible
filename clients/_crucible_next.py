@@ -660,14 +660,15 @@ def _unknown_agent(verb, flag, words, i, eq, held):
             and i + 1 < len(words) and bool(_PLACEHOLDER.fullmatch(words[i + 1])))
 
 
-def _fix_part(part, verbs, held, call_options, own):
+def _fix_part(part, verbs, held, call_options, own, quoted=False):
     stripped = part.lstrip()
     first = stripped.split(" ", 1)[0]
     if first in verbs:
-        # One word alone names a thing (a verb, a target of the same name),
-        # and gains only what its parser requires.
+        # One word alone in backquotes names a thing (a verb, a target of the
+        # same name), and gains only what its parser requires.
+        alone = quoted and " " not in stripped.strip()
         return part[:len(part) - len(stripped)] + fix_command(
-            stripped, verbs, held, call_options, own, needs=" " in stripped.strip())
+            stripped, verbs, held, call_options, own, needs=not alone)
     return part
 
 
@@ -694,7 +695,7 @@ def fix_line(line, verbs, held, call_options, own=True):
                   line)
     return re.sub(r"`([^`]*)`",
                   lambda m: "`" + _fix_part(m.group(1), verbs, held, call_options,
-                                            own) + "`",
+                                            own, quoted=True) + "`",
                   line)
 
 
