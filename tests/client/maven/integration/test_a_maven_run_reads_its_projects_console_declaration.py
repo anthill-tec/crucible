@@ -56,6 +56,7 @@ from tests.client.live_run_harness import (
     new_scratch,
     scrubbed_env,
 )
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 TOON = load_toon()
 MVN_CLIENT = CLIENTS / "mvn-crucible.py"
@@ -334,8 +335,9 @@ class _MavenProject(unittest.TestCase):
         self.assertEqual(self.mvn_calls(), [], f"maven never ran; {detail}")
         self.assertEqual(self.docker_ups(), [], f"docker-up never ran; {detail}")
         allowed = [("GET", path) for path in HEALTH_PATHS] if health_read else []
-        stray = [r for r in self.requests() if r not in allowed]
-        self.assertEqual(stray, [], f"no board call before the refusal; {detail}")
+        stray = [r for r in beyond_the_callers_session_read(self.requests()) if r not in allowed]
+        self.assertEqual(stray, [], f"no board call but the caller's session read before "
+                                    f"the refusal; {detail}")
 
     def assert_ran(self, result, where):
         detail = f"{where}: {self.where(result)}"

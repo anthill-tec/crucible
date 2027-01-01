@@ -55,7 +55,7 @@ STOPPED_CYCLE = 702
 
 def accept_step(cr):
     return (f"or close over it deliberately: cr-close --commit <sha> --cr {cr} "
-            f'--accept-failing-gate "<reason>"')
+            f'--accept-failing-gate "<reason>" --agent {cr}-closer')
 
 
 class _EveryClientsRefusalKeepsItsWording(CloseOnGateResultCase):
@@ -115,9 +115,9 @@ class _EveryClientsRefusalKeepsItsWording(CloseOnGateResultCase):
             f"nothing says its suites are green; nothing was closed")
         self.assertEqual(help_, [
             f"run the gate scoped by its change: pre-merge-gate --scope "
-            f"--agent <agentId> --cycle <id> for {cr}, then re-run cr-close",
+            f"--agent {cr}-closer --cycle <id> for {cr}, then re-run cr-close",
             f"or run a full gate, though the full gate is the release's: "
-            f"pre-merge-gate --agent <agentId> --cycle <id> for {cr}, then "
+            f"pre-merge-gate --agent {cr}-closer --cycle <id> for {cr}, then "
             f"re-run cr-close",
             accept_step(cr),
         ], f"{self.CLIENT}")
@@ -137,7 +137,7 @@ class _EveryClientsRefusalKeepsItsWording(CloseOnGateResultCase):
             f"known_failure_behaviour); nothing was closed")
         self.assertEqual(help_, [
             f"fix the red suite(s), re-run them: pre-merge-gate --suites {red} "
-            f"--agent <agentId> --cycle {PLAN_CYCLE}, then cr-close",
+            f"--agent {cr}-closer --cycle {PLAN_CYCLE}, then cr-close",
             accept_step(cr),
         ], f"{self.CLIENT}")
 

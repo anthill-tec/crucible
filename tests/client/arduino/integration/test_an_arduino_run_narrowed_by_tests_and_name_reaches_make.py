@@ -67,6 +67,7 @@ from tests.client.an_arduino_run_narrowed_by_tests_and_name_reaches_make_helpers
     RUNS_INGEST,
     sent_case_count,
 )
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 
 REFUSED_CODE = "narrowing-refused"
@@ -346,9 +347,10 @@ class _NarrowingRefused(_NarrowingProject):
         self.assertNotEqual(result.returncode, 0,  # type: ignore[attr-defined]
                             f"a refusal exits non-zero; {_diagnostics(result)}")
         self.assertEqual(  # type: ignore[attr-defined]
-            self.board.seen(), [],
-            f"refused before anything reaches the board — no registration "
-            f"heartbeat, no run start, no ingest; {_diagnostics(result)}")
+            beyond_the_callers_session_read(self.board.seen()), [],
+            f"refused before anything reaches the board but the caller's "
+            f"session read — no registration heartbeat, no run start, no "
+            f"ingest; {_diagnostics(result)}")
         self.assertEqual(  # type: ignore[attr-defined]
             self.make_runs(), [], f"`make` never runs; {_diagnostics(result)}")
 

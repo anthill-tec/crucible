@@ -576,6 +576,9 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         headers={"Content-Type": "application/json"},
         method=method,
     )
+    # What the transport saw of this request, for `resend` (`resend_word`):
+    # lost until an outcome says otherwise.
+    seen = _note_request(method, path)
     try:
         # Deliberately NOT a `with` block: the client test harnesses stub
         # `urllib.request.urlopen` with a plain response double, and a
@@ -584,20 +587,25 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         # connection from leaking all the same.
         # pi-lens-ignore: S310 — the URL is the Crucible board the client is configured to post to, never caller-chosen input
         response = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+        global last_answer_date  # the board's own time, for the silence it counts
+        last_answer_date = getattr(getattr(response, "headers", None), "get", {}.get)("Date")
         try:
             body = response.read()
         finally:
             response.close()
     # pi-lens-ignore: unreachable-except — HTTPError is caught before its base URLError, so both clauses are reached
     except urllib.error.HTTPError as e:
+        seen[2] = _class_of_status(e.code)
         try:
             detail = e.read().decode(errors="replace")
         except (ConnectionError, http.client.HTTPException) as unreadable:
             # The status arrived, so the board was reached; only its body was
-            # cut short, and the status is all there is to report.
+            # cut short, and the status is all there is to report. Only part
+            # of an answer came: what it did is not known.
+            seen[2] = SENT_LOST
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
-        failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
+        failure = {"ok": False, "error": _NEXT.plain_error(f"HTTP {e.code}: {detail}")}
         # A client-class status can carry a STRUCTURED answer, not merely a
         # sentence: the release route refuses a repair that matches no release
         # with the commits it holds (`heldCommits`), and a caller that
@@ -613,11 +621,14 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         if isinstance(body, dict):
             carried = {k: v for k, v in body.items() if k not in ("ok", "error")}
             failure.update(carried)
+            global board_helped  # a refusal the board said what helps for
+            board_helped = board_helped or (_recording and bool(carried.get("help")))
             if method != "GET":
                 note_unknown_project_refusal(body)
         return failure
     # pi-lens-ignore: unreachable-except — URLError follows its subclass HTTPError and precedes the unrelated TimeoutError, so it is reached
     except urllib.error.URLError as e:
+        seen[2] = SENT_NEVER
         return {"ok": False, "error": f"connection failed: {e.reason} "
                                       f"(is Crucible running at {base_url}? "
                                       f"{BOARD_SOURCE})"}
@@ -651,7 +662,134 @@ def http_request(base_url, method, path, payload=None, timeout=None):
         return {"ok": False, "error": f"{CONNECTION_LOST_PREFIX}{e!r} "
                                       f"(is Crucible at {base_url} reachable? "
                                       f"{BOARD_SOURCE})"}
-    return json.loads(body) if body else {"ok": True}
+    # An answer that is no JSON still raises, and its request stays lost.
+    answer = json.loads(body) if body else {"ok": True}
+    status = getattr(response, "status", None)
+    seen[2] = _class_of_status(status if isinstance(status, int) else 200)
+    return answer
+
+
+# ── `resend`: whether a refused answer's call may be sent again, as it is ────
+#
+# Every request of an invocation passes `http_request`, which notes what the
+# transport saw of it; `resend_word` reads those notes for the one exit
+# (`axi_object`). The word never comes from the words of `error`.
+# `docs/CONTRACT-dispatcher-and-crucible.md` §6 holds the table.
+RESEND_FIELD = "resend"
+SENT_STORED = "stored"    # answered 2xx
+SENT_REFUSED = "refused"  # answered 4xx
+SENT_BUSY = "busy"        # answered 503: nothing stored
+SENT_NEVER = "never"      # the board was never reached
+SENT_LOST = "lost"        # sent; no answer, part of one, no JSON, another 5xx
+
+#: A write that sending again never harms: a heartbeat says only that its
+#: agent is alive.
+HARMLESS_WRITES = ("/api/v2/agents/heartbeat",)
+
+_sent = []
+_recording = True
+last_answer_date = None  # `Date` of the board's last answer
+preflight_agents = None  # the agents a run's pre-flight read: its binding, its role
+board_helped = False  # a refusal of the board's carried its own help
+
+
+def _class_of_status(status):
+    """The class of a request the board answered with `status`."""
+    if 200 <= status < 300:
+        return SENT_STORED
+    if status == 503:
+        return SENT_BUSY
+    if 400 <= status < 500:
+        return SENT_REFUSED
+    return SENT_LOST
+
+
+def _note_request(method, path):
+    """Note one request as lost, and return the note for its outcome. A
+    request made while `unrecorded_requests` holds is noted nowhere."""
+    seen = [str(method).upper(), str(path).split("?")[0], SENT_LOST]
+    if _recording:
+        _sent.append(seen)
+    return seen
+
+
+@contextlib.contextmanager
+def unrecorded_requests():
+    """Requests that are no part of the command (the caller's session read):
+    their outcome never decides `resend`."""
+    global _recording
+    before, _recording = _recording, False
+    try:
+        yield
+    finally:
+        _recording = before
+
+
+def forget_requests():
+    """Clear the notes: once per verb dispatch, and at each exit."""
+    global _unfiled_reports, preflight_agents, board_helped
+    del _sent[:]
+    _unfiled_reports = preflight_agents = None
+    board_helped = False
+
+
+#: `(agent, folder)` of the reports a run's filing failed to file, or None.
+_unfiled_reports = None
+
+
+def note_unfiled_reports(agent_id, report_paths):
+    """Note the folder of the reports a run's ingest did not file: a refused
+    answer that may be sent again names it (`auto-ingest --reports`)."""
+    global _unfiled_reports
+    folders = [os.path.dirname(os.path.abspath(p)) for p in report_paths or ()]
+    if folders:
+        _unfiled_reports = (agent_id, os.path.commonpath(folders))
+
+
+def _refile_line(verb):
+    """The `auto-ingest` that files the reports a run left unfiled, or None."""
+    if _unfiled_reports is None or verb == "auto-ingest":
+        return None
+    agent, folder = _unfiled_reports
+    return (f"auto-ingest --agent {agent or '<agentId>'} --reports {folder} "
+            f"— the reports of the tests that ran, filed again")
+
+
+def resend_word():
+    """`yes`, `no` or `check` for an `ok:false` answer, from this
+    invocation's requests. `no` for a wrong call, a refusal of the client's
+    own (nothing failed at the transport) and a run or gate filed; `check`
+    once a write was lost, or a write was stored and a later request failed;
+    otherwise the last failure decides: 4xx `no`; busy, never reached or a
+    lost read `yes`."""
+    failed = [cls for _m, _p, cls in _sent if cls != SENT_STORED]
+    if not failed:
+        return "no"
+    stored = False
+    for method, path, cls in _sent:
+        write = method != "GET" and path not in HARMLESS_WRITES
+        if (write and cls == SENT_LOST) or (stored and cls != SENT_STORED):
+            return "check"
+        stored = stored or (write and cls == SENT_STORED)
+    return "no" if failed[-1] == SENT_REFUSED else "yes"
+
+
+def board_answered():
+    """Whether the board answered this invocation's last request with a
+    status (stored, refused or busy): it was reached."""
+    return bool(_sent) and _sent[-1][2] in (SENT_STORED, SENT_REFUSED, SENT_BUSY)
+
+
+def _with_resend(axi, word):
+    """`axi` with `resend` right after `error`, or where `error` would stand
+    (after `events`) when it carries none."""
+    after = "error" if "error" in axi else "events"
+    placed = {}
+    for key, value in axi.items():
+        placed[key] = value
+        if key == after:
+            placed[RESEND_FIELD] = word
+    return placed
 
 
 #: How `http_request` begins the error of a connection the board dropped while
@@ -938,7 +1076,20 @@ def axi_object(verb, ok, result_fields, context, warnings):
     _SCOPE.carry_gate_scope(axi)
     axi["context"] = context
     axi["warnings"] = list(warnings) + limit_disclosure_warnings()
-    return _LINT.carry_gate_lint(axi)
+    # What the answer names next, filled from what it holds, and no server
+    # address (`_crucible_next.py`).
+    axi = _NEXT.complete_help(_LINT.carry_gate_lint(axi))
+    # A refused answer says whether its call may be sent again (`resend_word`);
+    # one that filed a run says `no`: sending it again would count it twice.
+    if axi.get("ok") is not False:
+        return axi
+    word = "no" if axi.get("events") else resend_word()
+    axi = _NEXT.after_a_failure(axi, word, [cls for _m, _p, cls in _sent], board_helped)
+    refile = _refile_line(verb) if word == "yes" else None
+    if refile:
+        # `yes` there means the reports, not the tests.
+        axi["help"] = [refile, *[h for h in axi.get("help") or [] if h != refile]]
+    return _with_resend(axi, word)
 
 
 def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
@@ -989,15 +1140,25 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
     if board_help is not None and not ok:
         result_fields = {**result_fields, "help": board_help}
         warnings.append(unknown_project_warning())
+    result_fields = _NEXT.said_why(ok, result_fields, legacy_line)
     note_emitted_run_counts(result_fields)
     axi = axi_object(verb, ok, result_fields, context, warnings)
+    forget_requests()
     if fmt == AXI_FORMAT_JSON:
         envelope = json.dumps(axi, ensure_ascii=False) + "\n"
     else:
         envelope = _toon().encode({"axi": axi}) + "\n"
     write_to_pipe("stdout", envelope)
     if legacy_line is not None:
-        write_to_pipe("stderr", legacy_line + "\n")
+        write_to_pipe("stderr", _NEXT.plain_line(legacy_line, axi.get("error")) + "\n")
+
+
+class _HomeAgent(argparse.Action):
+    """The top-level `--agent`: the id the home view is told about."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        _CALLER.note_home_agent(values)
 
 
 class UsageParser(argparse.ArgumentParser):
@@ -1016,6 +1177,15 @@ class UsageParser(argparse.ArgumentParser):
     def add_subparsers(self, **kwargs):
         action = super().add_subparsers(**kwargs)
         self._verbs = action.choices
+        if kwargs.get("dest") == "cmd":
+            # The client's verb list, for what its answers name next.
+            _NEXT.note_client_verbs(action.choices)
+            # The home view given its caller's id (`_crucible_caller.py`).
+            _CALLER.note_home_agent(None)
+            self.add_argument(
+                "--agent", dest="home_agent", default=None, action=_HomeAgent,
+                help="With no command: the home view, told about this agent "
+                     "(its session, its state, its spend, its silence).")
         return action
 
     def error(self, message):
@@ -1025,10 +1195,12 @@ class UsageParser(argparse.ArgumentParser):
         else:
             # The top-level parser reports a verb's unrecognized arguments,
             # so the verb is recovered from the command line it was given:
-            # no top-level option takes a value, so the first word that is
-            # not a flag is the one argparse put in the verb's place.
+            # the first word that is not a flag, nor the value of the one
+            # top-level option that takes one (`--agent`), is the one
+            # argparse put in the verb's place.
             typed = sys.argv[1:]
-            words = [t for t in typed if not t.startswith("-")]
+            words = [t for i, t in enumerate(typed) if not t.startswith("-")
+                     and not (i and typed[i - 1] == "--agent")]
             verb = (words or typed or [self.prog])[0]
             step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
@@ -1036,6 +1208,9 @@ class UsageParser(argparse.ArgumentParser):
         # verb's when the top level reports its arguments; none when the
         # word in the verb's place is no verb.
         verb_parser = self if self._verbs is None else self._verbs.get(verb)
+        _NEXT.note_usage_refusal()
+        # A wrong call sends nothing: no earlier request decides its `resend`.
+        forget_requests()
         emit_axi(verb, False, {"error": message, "help": [step]}, context, [],
                  fmt=_asked_format(verb_parser, sys.argv[1:]))
         super().error(message)
@@ -2078,8 +2253,9 @@ def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
             return []
         if isinstance(context, dict) and context.get("cycleId") is not None:
             return []
-        resp = get(f"/api/v2/agents?project={project_key}",
-                   timeout=PREFLIGHT_TIMEOUT_S)
+        global preflight_agents
+        resp = preflight_agents = get(f"/api/v2/agents?project={project_key}",
+                                      timeout=PREFLIGHT_TIMEOUT_S)
         if release:
             note = release_run_note(release)
             print(f"[crucible] NOTE: {note['code']} — {note['detail']}",
@@ -2556,10 +2732,10 @@ def tier_run_undeclared_help(tier, declared, surface):
     names is that stack's own fact and is stated by that client, exactly as
     `TierVerb.runs` already is."""
     runnable = ", ".join(declared) if declared else "none yet"
-    return [f"declare this stack's {tier} target — {surface} — then re-run "
-            f"`{tier}`",
+    return [f"declare this stack's {tier} target — {surface} — then send this "
+            f"call again",
             f"tier verbs this client runs today: {runnable}",
-            f"`{tier}` never falls back to another target: a run that widened "
+            f"the {tier} verb never falls back to another target: a run that widened "
             f"to the whole suite would report a tier it did not perform"]
 
 
@@ -2659,20 +2835,22 @@ class UnattributedRunRefused(Exception):
                        f"would carry none: agent {agent_id} is bound to no "
                        f"cycle and neither --cycle nor --release was given; "
                        f"{outcome}")
-        if len(self.active_cycle_ids) == 1:
-            lever = (f"re-run with --cycle {self.active_cycle_ids[0]} — the "
-                     f"project's active cycle")
-        else:
-            lever = (f"re-run with --cycle <id> naming the cycle this run "
-                     f"belongs to — active cycles: {named}")
+        # The call itself again with the cycle it lacks, then the
+        # registration that binds the agent to it: both run as they stand
+        # when one cycle is active.
+        cycle = (str(self.active_cycle_ids[0]) if len(self.active_cycle_ids) == 1
+                 else "<id>")
+        call = shlex.join(sys.argv[1:]) if sys.argv[1:] else "<the run>"
+        lever = (f"{call} --cycle {cycle} — the run again, in the project's "
+                 f"active cycle" + ("" if cycle != "<id>" else f"s: {named}"))
         # The release lever is offered only by a verb that accepts --release
         # (`help_for`); every verb this refusal covers accepts --cycle.
         self.release_help = ("or file a release's verification run with "
                              "--release <label>, which carries no cycle by design")
         self.help = [
             lever,
-            "or register the agent bound to that cycle first "
-            "(register --agent <agentId> --cycle <id>), then re-run",
+            f"register --agent {agent_id} --role <role> --cycle {cycle} — or "
+            f"register the agent bound to that cycle first, then re-run",
             self.release_help]
         super().__init__(self.detail)
 
@@ -2824,7 +3002,9 @@ class DeclarationRefused(Exception):
 def emit_declaration_refused_hard_stop(verb, refusal, context=None):
     """Emit the `ok:false` envelope (stdout) plus the human error line
     (stderr) for a refused declaration, and return the non-zero exit code.
-    Nothing is run, nothing is posted from this path."""
+    Nothing is run, nothing is posted from this path. The declaration is put
+    right first, so the answer names no step beyond its own help."""
+    _NEXT.note_usage_refusal()
     emit_axi(verb or "unknown", False,
              {"error": refusal.detail, "help": refusal.help},
              context or {}, refusal.warnings,
@@ -2870,7 +3050,8 @@ def run_dashboard(cmd_dashboard, project_key_fn=None):
     escaping it is converted exactly as one escaping a verb is. The dashboard
     IS the `status` view, so its envelope names that verb."""
     return run_verb(lambda _args: cmd_dashboard(),
-                    argparse.Namespace(cmd="status", project_dir=None),
+                    argparse.Namespace(cmd="status", project_dir=None,
+                                       agent=_CALLER.home_agent()),
                     project_key_fn)
 
 
@@ -2897,6 +3078,8 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     the lines it prints once its stages are done (that milestone among them)
     included."""
     forget_ingested_run()
+    forget_requests()
+    _CALLER.forget()
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
     forget_refusal_before_suites()
@@ -2916,6 +3099,9 @@ def _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn):
             hermetic_preflight(
                 args, project_dir_fn(args) if project_dir_fn is not None
                 else getattr(args, "project_dir", None))
+        # The caller's session, read before the verb's own first request
+        # (`_crucible_caller.py`).
+        _CALLER.read_caller(args, project_key_fn)
         code = func(args)
     except AgentIdentityRequired:
         return emit_agent_identity_hard_stop(
@@ -2973,6 +3159,16 @@ def _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn):
         return emit_bracket_abandoned(
             getattr(args, "cmd", None), abandoned,
             _hard_stop_context(args, project_key_fn, abandoned.agent_id))
+    except SystemExit as stop:
+        # A client's own refusal by message (no project key in its `.env`):
+        # an `ok:false` answer with its words, the same line on stderr.
+        if not isinstance(stop.code, str):
+            raise
+        steps = ([_NEXT.UNKNOWN_PROJECT_LINE]
+                 if "project-create" in (_NEXT.client_verbs() or {}) else [])
+        emit_axi(getattr(args, "cmd", None) or "unknown", False,
+                 {"error": stop.code, "help": steps}, {}, [], legacy_line=stop.code)
+        return 1
     except (OSError, ValueError) as exc:
         # After every typed hard stop, never in their place: an I/O or parse
         # failure the verb's own body let escape is reported, not a traceback.
@@ -4312,7 +4508,8 @@ def cmd_stop(args, project_dir, ops):
     legacy = (f"stop: ok={ok} checkpointed={resp.get('checkpointed')}"
               + (f" error={resp.get('error')}" if resp.get("error") else ""))
     ops.emit("stop", bool(ok),
-             {"checkpointed": resp.get("checkpointed"), "help": HELP_STEPS["stop"]},
+             {"checkpointed": resp.get("checkpointed"), "help": HELP_STEPS["stop"],
+              **({"error": resp["error"]} if resp.get("error") else {})},
              ops.context(project_dir), [], legacy)
     return 0 if ok else 1
 
@@ -4486,8 +4683,10 @@ def cmd_cycle_add(args, project_dir, ops):
     legacy = (f"cycle-add: ok={ok} plan={plan_id} cr={cr_label} "
               f"label={args.label} id={resp.get('id')}"
               + (f" error={resp.get('error')}" if resp.get("error") else ""))
+    # A refusal carries the board's own words.
+    refused = {} if ok else {"error": resp.get("error")}
     ops.emit("cycle-add", bool(ok),
-             {"plan": plan_id, "id": resp.get("id"), "label": args.label,
+             {**refused, "plan": plan_id, "id": resp.get("id"), "label": args.label,
               "help": HELP_STEPS["cycle-add"]},
              ops.context(project_dir, cr=cr_label),
              resp.get("warnings") or [], legacy)
@@ -4818,16 +5017,14 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if len(open_plans) == 0:
         legacy = ("[crucible] ERROR: no OPEN plan to close"
                   + (f" for cr={args.cr}" if args.cr else ""))
-        ops.emit("cr-close", False,
-                 {"commit": args.commit, "help": HELP_STEPS["cr-close"]},
+        ops.emit("cr-close", False, {"commit": args.commit, "help": []},
                  ops.context(project_dir, cr=args.cr), [], legacy)
         return 1
     if len(open_plans) > 1:
         names = ", ".join(f"{p.get('cr')} (plan {p.get('planId')})" for p in open_plans)
         legacy = (f"[crucible] ERROR: {len(open_plans)} open plans — ambiguous cr-close. "
                   f"Pass --cr to pick one of: {names}")
-        ops.emit("cr-close", False,
-                 {"commit": args.commit, "help": HELP_STEPS["cr-close"]},
+        ops.emit("cr-close", False, {"commit": args.commit, "help": []},
                  ops.context(project_dir), [], legacy)
         return 1
     plan = open_plans[0]
@@ -4870,7 +5067,7 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
         result_fields["lateSpecEdits"] = late
     result_fields["help"] = HELP_STEPS["cr-close"]
     if not ok:
-        ops.emit("cr-close", False, result_fields,
+        ops.emit("cr-close", False, {**result_fields, **_NEXT.close_refusal(resp, agent_id)},
                  ops.context(project_dir, cr=cr_label), warnings, legacy)
         return 1
     # §S4c / AC 141 — a SUCCESSFUL close emits a cr-merged milestone marker
@@ -5035,8 +5232,11 @@ def cycle_transition(args, project_dir, ops, status):
     ok = resp.get("ok", False)
     legacy = (f"{verb}: ok={ok} cycle={cycle_id} plan={target['planId']}"
               + (f" error={resp.get('error')}" if resp.get("error") else ""))
+    # A refusal carries the board's words.
+    refused = {} if ok else {"error": resp.get("error")}
     ops.emit(verb, bool(ok),
-             {"cycle": cycle_id, "plan": target["planId"], "help": help_steps},
+             {**refused, "cycle": cycle_id, "plan": target["planId"],
+              "help": help_steps},
              ops.context(project_dir), [], legacy)
     return 0 if ok else 1
 
@@ -5205,7 +5405,7 @@ def cmd_unregister(args, project_dir, ops, *, unregister_fn=None,
               if legacy_format else
               f"unregister: ok={resp.get('ok', False)} agent={agent_id}")
     ops.emit("unregister", ok,
-             {"agent": agent_id, "help": HELP_STEPS["unregister"]},
+             {"agent": agent_id, "help": HELP_STEPS["unregister"], **_NEXT.refusal_words(resp)},
              ops.context(project_dir, agent_id=agent_id), [], legacy)
     return 0 if ok else 1
 
@@ -5366,7 +5566,7 @@ def cmd_plan_file(args, project_dir, ops):
         # surviving in the legacy stderr line alone, which is the one channel
         # a machine caller does not read. `code` rides only when the server
         # declared one — see `server_failure_code`.
-        fields = {"cr": args.cr,
+        fields = {"cr": args.cr, "error": resp.get("error"),
                   "help": (server_failure_help(resp)
                            or server_unreachable_help("plan-file", ops.base_url))}
         refusal_code = server_failure_code(resp)
@@ -5413,15 +5613,19 @@ def plan_lane_holder_fields(body):
     return fields
 
 
-def milestone_help(ok, mtype, base_url):
+def milestone_help(ok, mtype, base_url, answered=False):
     """CR-CRU-058 §S2 (PURE) — the state-derived `help[]` for `milestone`.
 
     A posted marker's next move is to read the board it now shows on; a
-    REFUSED post has not recorded anything, so the next move is to restore the
-    server and re-post the SAME marker type (named, so the retry is concrete)
-    — per CR-CRU-048, the two states must not share one canned string."""
+    post that never reached the board has not recorded anything, so the next
+    move is to restore the server and re-post the SAME marker type (named, so
+    the retry is concrete) — per CR-CRU-048, the two states must not share one
+    canned string. A post the board `answered` and refused was reached: its
+    next move is the verb's own help, beside the board's words."""
     if ok:
         return ["status"]
+    if answered:
+        return ["milestone --help"]
     return [f"check the Crucible server is running / reachable at {base_url}",
             f"milestone --type {mtype} --agent <agentId>"]
 
@@ -5721,7 +5925,10 @@ def cmd_milestone(args, project_dir, ops):
               **({"releasedAt": released_at} if released_at else {}),
               **({"crsChecked": crs} if crs is not None else {}),
               **({"packages": packages} if packages is not None else {}),
-              "help": milestone_help(bool(ok), args.type, ops.base_url)},
+              # A refusal carries the board's words.
+              **({} if ok else {"error": resp.get("error")}),
+              "help": milestone_help(bool(ok), args.type, ops.base_url,
+                                     answered=board_answered())},
              ops.context(project_dir, cr=args.cr), warnings, None)
     return 0 if ok else 1
 
@@ -5805,7 +6012,10 @@ def server_failure_body(resp):
     try:
         parsed = json.loads(detail)
     except (ValueError, TypeError):
-        return None
+        # An answer reduced to its words (`plain_error`): its fields travel
+        # beside the error.
+        carried = {k: v for k, v in resp.items() if k not in ("ok", "error")}
+        return {"error": detail, **carried} if carried and error.startswith("HTTP ") else None
     return parsed if isinstance(parsed, dict) else None
 
 
@@ -5991,7 +6201,7 @@ def cr_plan_ask_help(candidates, cr, title, declared=""):
         for wave in waves:
             steps.append(f'cr-plan --cr {cr} --release {candidate["label"]} '
                          f'--wave {wave} --title "{title}"{declared}')
-    steps.append("release-propose --label <v>")
+    steps.append("release-propose --label <v> --target <date>")
     return steps
 
 
@@ -7169,7 +7379,8 @@ def add_tier_verbs(sub, funcs, *, declares, parents=(), add_args=()):
             adder(tp)
         add_hermetic_arg(tp)
         tp.set_defaults(func=(wired.func if wired is not None
-                              else declared_tier_run(tier, funcs, declares)))
+                              else declared_tier_run(tier, funcs, declares)),
+                        tier_surface=declares)  # what a line naming it asks
 
 
 def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
@@ -7300,6 +7511,13 @@ cr_declaration_flags = _PROJECT.cr_declaration_flags
 carry_late_spec_edits = _PROJECT.carry_late_spec_edits
 _reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
+# Who the caller is: its newest session as the board holds it, read once a
+# call; what an answer says from it is asked by the next module.
+_CALLER = _load_sibling_module("_crucible_caller.py", "_caller")
+# What every answer names next: the chain, its filling, and no server address.
+# A client reaches `_axi().add_next_steps` for the commands it alone has.
+_NEXT = _load_sibling_module("_crucible_next.py", "_next")
+add_next_steps = _NEXT.add_next_steps
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
 # A gate's scope map, read and validated, and what a change selects from it.
@@ -8546,6 +8764,8 @@ def _drive_axi_run(verb, run_argv, intent, project_dir, agent_id, run,
               f"exit={proc.returncode}"
               + (f" error={resp.get('error')}" if resp.get("error") else "")
               + extra_legacy)
+    if resp.get("error"):
+        result_fields["error"] = resp["error"]
     ops.emit(verb, overall, result_fields, envelope_context, [], legacy)
     return 0 if overall else 1
 

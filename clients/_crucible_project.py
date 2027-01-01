@@ -35,9 +35,11 @@ It imports only the standard library.
 """
 
 import argparse
+import os
 import pathlib
 import re
 import shlex
+import tempfile
 import typing
 import urllib.parse
 import uuid
@@ -233,11 +235,12 @@ def write_env_project_key(root, key):
     its own line ending. With no key line the line is appended with the
     file's first line ending (`\\n` when it has none), after adding that
     ending when the file does not end in one. A missing `.env` is created
-    holding the line and a `\\n`."""
+    holding the line and a `\\n`. The file is written whole in one step
+    (`_replace_env`)."""
     path = _env_path(root)
     line = f"{_ENV_KEY_NAME}={key}"
     if not path.is_file():
-        path.write_bytes(f"{line}\n".encode())
+        _replace_env(path, f"{line}\n".encode())
         return "written"
     text = path.read_bytes().decode("utf-8")
     lines = text.split("\n")
@@ -247,14 +250,37 @@ def write_env_project_key(root, key):
     if index is not None:
         carriage = "\r" if lines[index].endswith("\r") else ""
         lines[index] = line + carriage
-        path.write_bytes("\n".join(lines).encode())
+        _replace_env(path, "\n".join(lines).encode())
         return "written"
     first = text.find("\n")
     ending = "\r\n" if first > 0 and text[first - 1] == "\r" else "\n"
     if text and not text.endswith("\n"):
         text += ending
-    path.write_bytes(f"{text}{line}{ending}".encode())
+    _replace_env(path, f"{text}{line}{ending}".encode())
     return "written"
+
+
+def _replace_env(path, data):
+    """`data` as the whole of `path`, in one step: written to a file beside
+    it and moved over it, so another call reading it at the same moment
+    finds the file as it was or as it is, never a part of it. An existing
+    file's mode is kept; a new one takes the mode the process creates files
+    with."""
+    if path.is_file():
+        mode = path.stat().st_mode & 0o7777
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".env.", suffix=".part")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        pathlib.Path(temporary).unlink(missing_ok=True)
+        raise
 
 # ── `project-create`: a project registers itself on the board ───────────────
 
@@ -357,7 +383,22 @@ def cmd_project_create(args, project_dir, ops):
             fields["envWritten"] = _env_written(args, root, key)
         return _emit_project_create(ops, fields, agent_id, stop)
     fields["envWritten"] = _env_written(args, root, key)
-    return _emit_project_create(ops, fields, agent_id)
+    return _emit_project_create(ops, fields, agent_id, again=_with_write_env(args, root))
+
+
+def _with_write_env(args, root):
+    """The same call with `--write-env`, its values as given, when this one
+    did not ask for the `.env`: until the key is in it, no other call finds
+    the project."""
+    if args.write_env:
+        return None
+    option = _core._NEXT.shell_option
+    given = [option("--project-dir", root)] + [
+        option(flag, value) if value else f"{flag} <{flag[2:]}>"
+        for flag, value in (("--name", args.name), ("--token", args.token),
+                            ("--agent", args.agent))]
+    return (f"{PROJECT_CREATE_VERB} {' '.join(given)} --write-env — the same call, "
+            f"its key written to .env")
 
 def _settle_project(args, root, ops, fields):
     """Refuse the arguments, then find the project by the `.env` key or
@@ -458,8 +499,8 @@ def _create_by_token(args, root, key, ops, fields):
         raise _Stopped(
             PROJECT_ARCHIVED_CODE,
             f"the token's project, key {key}, is archived on the board",
-            [(f"POST /api/v2/projects/{key}/unarchive — restore the project, "
-              f"then re-run {PROJECT_CREATE_VERB}")])
+            [(f"unarchive the project {key} on the board, which no client "
+              f"command does, then re-run {PROJECT_CREATE_VERB}")])
     resp = ops.post("/api/v2/projects", {
         "key": key, "name": args.name, "type": args.project_type,
         "sutRoot": root}) or {}
@@ -533,16 +574,17 @@ def _env_written(args, root, key):
         return "not-asked"
     return write_env_project_key(root, key)
 
-def _emit_project_create(ops, fields, agent_id, stop=None):
+def _emit_project_create(ops, fields, agent_id, stop=None, again=None):
     """Emit the verb's envelope and answer its exit code. The context is
-    built from the key once one is known, and is empty before."""
+    built from the key once one is known, and is empty before. A success
+    offers `again` first, when given."""
     key = fields["projectKey"]
     context = _core.axi_context(key, agent_id=agent_id) if key else {}
     ok = stop is None
     result = dict(fields)
     warnings = []
     if stop is None:
-        result["help"] = list(_core.HELP_STEPS[PROJECT_CREATE_VERB])
+        result["help"] = ([again] if again else []) + list(_core.HELP_STEPS[PROJECT_CREATE_VERB])
     else:
         result["error"] = stop.detail
         result["help"] = stop.help
@@ -863,7 +905,8 @@ def cmd_activity(args, project_dir, ops):
     total = len(read.get("crs") or [])
     cut_per_cr_lists(null_unknown_figures(read), full=bool(getattr(args, "full", False)))
     scope_flags = " ".join(f"--{name} {value}" for name, value in query.items() if name != "by")
-    help_steps = [f"activity {scope_flags} --by role|harness|provider|model",
+    help_steps = [f"activity {scope_flags} --by <by> — grouped by role, harness, provider "
+                  "or model",
                   f"activity {scope_flags} --full — every CR of the per-CR lists"]
     emit(ACTIVITY_VERB, True,
          {**read, "totalCount": total, "help": help_steps},

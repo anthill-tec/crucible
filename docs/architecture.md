@@ -35,6 +35,8 @@ flowchart LR
   subgraph CC["Crucible: the clients, seven stacks, one core"]
     RUN["_crucible_run<br/>runs and their reports<br/><i>shipped</i>"]
     SES["_crucible_session<br/>sessions, events, quota<br/><i>1.1.0</i>"]
+    NXT["_crucible_next<br/>what each answer names next<br/><i>1.1.0</i>"]
+    CAL["_crucible_caller<br/>the caller's session, read<br/><i>1.1.0</i>"]
     PRJ["_crucible_project<br/>a CR's facts, activity<br/><i>1.1.0</i>"]
     LIS["reader of a session's usage<br/><i>proposed</i>"]
   end
@@ -52,6 +54,9 @@ flowchart LR
   A -- "today: their own sessions" --> SES
   A -- "plans, a CR's facts" --> PRJ
   LIS -. "what no dispatcher starts" .-> SES
+  NXT -. "help[]: the next command" .-> A
+  CAL -- "GET its newest session" --> V2
+  CAL -. "the report due, silence" .-> NXT
   RUN --> V2
   SES --> V2
   PRJ --> V2
@@ -70,7 +75,9 @@ flowchart LR
 
 | Module | Owns | Rests on | Release | Decided in |
 |---|---|---|---|---|
-| `clients/_crucible_axi.py` | the envelope every command answers with, the one request function, the next steps an answer names | `_crucible_board.py`, `toon.py` | shipped | [the clients' contract](../clients/STATUS-CONTRACT.md) |
+| `clients/_crucible_axi.py` | the envelope every command answers with, the one request function, each verb's own next steps; from 1.1.0, what that function saw of each request and the one rule for a refused answer's `resend` (`resend_word`) | `_crucible_board.py`, `toon.py` | shipped; `resend` 1.1.0 | [the clients' contract](../clients/STATUS-CONTRACT.md); `resend`: [the dispatcher's contract](CONTRACT-dispatcher-and-crucible.md) §6, CR-CRU-343 |
+| `clients/_crucible_next.py` | what every answer names next: the chain from the home view to every command, filled from what the answer holds; no server address in a `help[]` or an `error` | the core, each client's verb list | 1.1.0 | the clients' contract, "What every answer names next"; CR-CRU-343 |
+| `clients/_crucible_caller.py` | who the caller is: the newest session of the agent a call names, read before the verb's first request; the report that is due, the warning of silence, the home view's `caller`; nothing of it when `CRUCIBLE_SESSION_WRITER=dispatcher` | the core, `_crucible_next.py` | 1.1.0 | the clients' contract, "The caller's session"; CR-CRU-343 |
 | `clients/_crucible_run.py` | running the tests and filing them: one writer for each run | the core | shipped | [RUNBOOK](RUNBOOK.md) |
 | `clients/_crucible_session.py` | the session commands, `orchestrator-event`, `quota` | the core, the report's schema | 1.1.0 | [the dispatcher's contract](CONTRACT-dispatcher-and-crucible.md) §5 |
 | `clients/crucible-session-report.schema.json` | the form of a report, versioned | | 1.1.0 | the same |

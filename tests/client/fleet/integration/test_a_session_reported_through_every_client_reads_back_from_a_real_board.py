@@ -15,8 +15,8 @@ storage, which a scripted board would only answer as the test told it to.
   Some clients give the reports by flags, others as JSON from a file or from
   stdin, so both forms reach the board.
 - A field never given reads absent; a given 0 reads 0.
-- What the board refuses reaches the envelope with the board's own error and
-  help.
+- What the board refuses reaches the envelope with the board's own error; its
+  help names a command of the client, never the board's address.
 
 The board is `tests/client/real_board.py`'s (`bun run src/server.ts` over a
 temp store on a free port), booted once for the module; each client runs as a
@@ -34,6 +34,10 @@ import unittest
 import urllib.error
 import urllib.request
 
+from tests.client.command_walk import (
+    assert_help_names_a_command_and_no_address,
+    client_verbs,
+)
 from tests.client.project_create_harness import CLIENT_SCRIPTS, ScratchFleet
 from tests.client.real_board import RealBoard
 from tests.client.session_verbs_harness import (
@@ -247,7 +251,7 @@ class ASessionReadsBackFromARealBoardTest(unittest.TestCase):
                 self.assertEqual(session.get("attribution"), {"scope": "project"},
                                  f"{client}: {session!r}")
 
-    def test_the_boards_refusal_reaches_the_envelope_with_its_error_and_help(self):
+    def test_the_boards_refusal_reaches_the_envelope_with_its_error_and_a_command_not_its_address(self):
         agent = "session-e2e-never-started"
         status, refused = _request(self.board.base, "POST", "/api/v2/sessions/end", {
             "projectKey": self.board.key, "agentId": agent, "endState": "done"})
@@ -261,8 +265,8 @@ class ASessionReadsBackFromARealBoardTest(unittest.TestCase):
                 self.assertEqual(axi.get("verb"), "session-end", context)
                 self.assertIs(axi.get("ok"), False, context)
                 self.assertEqual(axi.get("error"), refused["error"], context)
-                for line in refused.get("help") or []:
-                    self.assertIn(line, axi.get("help") or [], context)
+                assert_help_names_a_command_and_no_address(
+                    self, axi, client_verbs(client, self.fleet.script(client)), context)
 
 
 if __name__ == "__main__":

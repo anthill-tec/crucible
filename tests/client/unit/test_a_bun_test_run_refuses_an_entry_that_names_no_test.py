@@ -156,8 +156,14 @@ class _ScratchPackageCase(unittest.TestCase):
             f"{directory}: {help_lines!r}")
         self.assertEqual(drive.spawns.work(), [],
                          f"a refused run spawns no runner: {diagnostics}")
-        self.assertEqual(drive.transport.requests, [],
-                         f"a refused run makes no board request: {diagnostics}")
+        # The one request allowed: the caller's session read, made before
+        # the verb runs when it names an agent (`GET …/sessions?newestOf=`).
+        reads = [r for r in drive.transport.requests
+                 if r[0] == "GET" and "/sessions?newestOf=" in r[1]]
+        self.assertLessEqual(len(reads), 1, diagnostics)
+        self.assertEqual([r for r in drive.transport.requests if r not in reads], [],
+                         f"a refused run makes no board request but the "
+                         f"caller's session read: {diagnostics}")
         self.assertEqual(drive.code, 1, f"a refused run exits 1: {diagnostics}")
         self.assertTrue(self.junit.is_file(),
                         f"the reports directory is left as it was: the planted "

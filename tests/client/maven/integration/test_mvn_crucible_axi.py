@@ -87,6 +87,11 @@ SCRIPT_PATH = client_script("mvn-crucible.py")
 AXI_MODULE_PATH = client_script("_crucible_axi.py")
 TOON_PATH = client_script("toon.py")
 
+#: What the home view adds on a board with nothing open: the queue, then a
+#: release to plan.
+EMPTY_BOARD_STEPS = ["queue — the CRs filed and their order",
+                     "release-propose --label <label> --target <date> --agent <agentId> — a release to plan"]
+
 PASS_SUREFIRE_XML = (
     '<?xml version="1.0"?>'
     '<testsuite name="com.acme.FixtureTest" tests="1" failures="0">'
@@ -609,7 +614,8 @@ class MvnCrucibleStatusHookSafeTest(_BaseMvnAxiTest):
         self.assertEqual(axi.get("filed"), 0)
         self.assertIsNone(axi.get("lastClosedCr"))
         self.assertEqual(
-            axi.get("help"), ["plan-file --cr <cr> --cycle <label>"],
+            axi.get("help"), ["plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>",
+             *EMPTY_BOARD_STEPS],
             f"the 'never filed' help is plan-file ONLY; got {axi!r}")
         self.assertEqual(
             axi.get("warnings"), [],
@@ -637,7 +643,8 @@ class MvnCrucibleStatusHookSafeTest(_BaseMvnAxiTest):
             "both report an empty plans[]")
         self.assertEqual(axi.get("lastClosedCr"), "CR-DONE")
         self.assertEqual(
-            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label>"],
+            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>",
+             *EMPTY_BOARD_STEPS],
             f"'none open' help names next then plan-file, NOT "
             f"cycle-activate; got {axi!r}")
         self.assertEqual(axi.get("warnings"), [])
@@ -661,7 +668,8 @@ class MvnCrucibleStatusHookSafeTest(_BaseMvnAxiTest):
             "an aborted-only board must still report lastClosedCr null even "
             "though filed>0 -- filed alone tells it apart from never-filed")
         self.assertEqual(
-            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label>"])
+            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>",
+             *EMPTY_BOARD_STEPS])
         self.assertEqual(axi.get("warnings"), [])
 
     def test_status_reads_exactly_one_status_open_filtered_path(self):

@@ -13,10 +13,10 @@ times and the requests the board received during it (when the board stands
 behind a `RecordingProxy`), for the suites to read.
 
 - `report(...)` runs one command. It is sent again only as the contract's §6
-  says: a command that exits 1 with an error that says *connection failed*,
-  or that the board is busy, is kept in the outbox and sent again by
-  `flush()`, in order; nothing else is ever sent again, a lost connection or
-  a timeout included, since the report may have arrived. The dispatcher
+  says: a command that exits 1 with `resend: yes` (the board was never
+  reached, or it was busy) is kept in the outbox and sent again by
+  `flush()`, in order; nothing else is ever sent again, `check` (a lost
+  connection or a timeout, since the report may have arrived) included. The dispatcher
   never waits for the board (§4, point 11).
 - `open_sessions()` is the dispatcher's own record of what it started and
   ended (§6: no command asks the board whether an agent has an open
@@ -68,12 +68,11 @@ SPEND_FLAG_OF = {
     "costUsd": "--cost-usd",
 }
 
-#: The words of an exit-1 error that §6 says to send again on: the board was
-#: not reached (the error begins with them, or, for a verb that reads the
-#: board first, names them as its cause), or it was busy. The envelope
-#: carries no code for either: a dispatcher reads its words.
+#: §6: an exit-1 answer is sent again only when its `resend` says `yes`
+#: (the board was never reached, or it was busy); `no` and `check` never.
+#: The dispatcher reads that field alone, never the words of `error`.
 SEND_AGAIN_EXIT = 1
-SEND_AGAIN_WORDS = ("connection failed", "busy")
+SEND_AGAIN_RESEND = "yes"
 
 #: The board's own answer when it was too busy to take a report
 #: (`busyAnswer`, src/server.ts), for a proxy to answer in its place.
@@ -169,11 +168,10 @@ class Call:
 
     @property
     def not_taken(self):
-        """Whether §6 says to send it again: exit 1, and an error that says
-        the connection failed or the board is busy."""
+        """Whether §6 says to send it again: exit 1, and `resend: yes`."""
         if self.ok or self.result.returncode != SEND_AGAIN_EXIT:
             return False
-        return any(words in self.error for words in SEND_AGAIN_WORDS)
+        return self.axi.get("resend") == SEND_AGAIN_RESEND
 
     def posted(self, route):
         return [r for r in self.records
@@ -499,7 +497,7 @@ def write_junit(folder, outcomes):
 
 __all__ = ["AGENT_SCRIPT", "Agent", "BUSY_ANSWER", "BUSY_STATUS", "Call",
            "RestartableBoard", "SEND_AGAIN_EXIT", "answer_busy",
-           "SEND_AGAIN_WORDS", "SPEND_FLAG_OF",
+           "SEND_AGAIN_RESEND", "SPEND_FLAG_OF",
            "StandInDispatcher", "active_cycle", "boot_board", "junit_document", "now_ms", "rail", "read",
            "runs", "session", "sessions", "spend_argv", "telemetry", "tests_step",
            "told_of_crucible", "write_junit"]

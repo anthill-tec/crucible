@@ -526,8 +526,12 @@ class ADrcOnlyProjectGatesOnItsDrcAloneTest(_GateWithDrc):
 
     def test_a_passing_drc_only_gate_names_the_step_after_a_passing_gate(self):
         help_steps = self.the_envelope().get("help")
-        self.assertEqual(help_steps, AXI.run_help(GATE, True, 0, "unused"),
-                         f"the help is what every passing gate's is; {self.where()}")
+        self.assertEqual(help_steps, [
+            f"cycle-done <id> --agent {AGENT}", "status",
+            f"gate-report --outcome <outcome> --commit <sha> --agent {AGENT} — the gate's "
+            f"outcome, run elsewhere",
+            f"cr-close --commit <sha> --agent {AGENT} — the CR's close, once the gate "
+            f"passed"], f"the help is what every passing gate's is; {self.where()}")
 
     def test_a_failing_board_stops_the_drc_only_gate_at_stage_drc(self):
         self.assert_stopped_at_drc(self.failing)

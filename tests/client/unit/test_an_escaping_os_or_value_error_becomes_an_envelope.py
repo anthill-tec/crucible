@@ -56,6 +56,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     build_argv,
     classify_envelope,
     enumerate_verbs,
+    refuse_every_connection,
 )
 
 #: Each client's own project-dir env var (read directly off every
@@ -101,6 +102,9 @@ class _EscapingFailureCase(unittest.TestCase):
 
     def setUp(self):
         self._scratch_dirs = []
+        # The core's own reads (the caller's session read) go past the
+        # patched `_post`/`_get`: answer them as an unreachable board does.
+        refuse_every_connection(self)
 
     def tearDown(self):
         for d in self._scratch_dirs:

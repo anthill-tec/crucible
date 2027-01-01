@@ -205,6 +205,11 @@ _COMPILE_FAILURES = {
         "    _cf_sys.stdout.write(\"probe.ino:1:1: error: 'undeclared' was "
         "not declared in this scope\\n\")\n"
         "    _cf_sys.exit(1)\n"),
+    "go": (
+        "import sys as _cf_sys\n"
+        "if _cf_sys.argv[1:2] == ['build']:\n"
+        "    _cf_sys.stdout.write('./probe.go:1:1: undefined: undeclared\\n')\n"
+        "    _cf_sys.exit(1)\n"),
 }
 
 #: The interpreter a python drive whose sources do not compile runs: a

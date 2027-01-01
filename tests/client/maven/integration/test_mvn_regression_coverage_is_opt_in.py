@@ -62,6 +62,7 @@ from tests.client.live_run_harness import (
     scrubbed_env,
 )
 from tests.client.regression_coverage_is_one_shared_opt_in_switch_helpers import ActiveCycleBoard
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 TOON = load_toon()
 MVN_CLIENT = CLIENTS / "mvn-crucible.py"
@@ -441,9 +442,10 @@ class MavenCoverageProfileWithoutCoverageIsRefusedTest(_MavenProject,
         self.assertNotEqual(result.returncode, 0,
                             f"a refusal exits non-zero; {_diagnostics(result)}")
         self.assertEqual(
-            self.board.seen(), [],
-            f"refused before anything reaches the board — no GET, no "
-            f"heartbeat, no run start, no ingest; {_diagnostics(result)}")
+            beyond_the_callers_session_read(self.board.seen()), [],
+            f"refused before anything reaches the board — no GET but the "
+            f"caller's session read, no heartbeat, no run start, no ingest; "
+            f"{_diagnostics(result)}")
         self.assertEqual(
             self.launches(), [],
             f"neither maven nor docker is launched; {_diagnostics(result)}")

@@ -122,11 +122,17 @@ class RecordingProxy:
                     decoded = None
                 with proxy._lock:
                     record.update(at=time.time(), status=status, answer=decoded)
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    # The client hung up before its answer came back (a read
+                    # it gave up on at its own bound): nothing to answer, and
+                    # what was recorded stays. Any other error still prints.
+                    self.close_connection = True
 
             do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _relay
 

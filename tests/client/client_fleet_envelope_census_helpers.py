@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -52,6 +53,19 @@ CLIENT_FILES = {
 # that into a structured `{"ok": False, "error": ...}` rather than raising.
 # The live :3849 dashboard is never touched by this file.
 _UNREACHABLE_CRUCIBLE_URL = "http://127.0.0.1:1"
+
+
+def refuse_every_connection(case):
+    """Answer every board request `case` makes as an unreachable board does,
+    without opening a connection: `urllib.request.urlopen` raises the
+    refusal it would raise for `_UNREACHABLE_CRUCIBLE_URL`. A test that
+    stands in for only the verb's own `_post` or `_get` still reaches the
+    transport through the core's own reads (the caller's session read among
+    them); this keeps those off the network too. Undone when `case` ends."""
+    refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+    transport = mock.patch("urllib.request.urlopen", side_effect=refused)
+    transport.start()
+    case.addCleanup(transport.stop)
 
 _JUNIT_ONE_PASS = (
     '<?xml version="1.0" encoding="utf-8"?>'
@@ -290,6 +304,9 @@ if argv[:1] == ["list"]:
     sys.exit(0)
 if argv[:1] == ["vet"]:
     # `go vet ./...`, the go client's default lint, finding nothing.
+    sys.exit(0)
+if argv == ["build", "./..."]:
+    # `go build ./...`, the go client's `check`, a clean build.
     sys.exit(0)
 if argv[:1] != ["test"]:
     sys.stderr.write("fake go: unsupported invocation: " + repr(argv) + "\n")

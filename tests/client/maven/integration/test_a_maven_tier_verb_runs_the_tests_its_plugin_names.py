@@ -67,6 +67,7 @@ from tests.client.live_run_harness import (
     new_scratch,
     scrubbed_env,
 )
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 TOON = load_toon()
 MVN_CLIENT = CLIENTS / "mvn-crucible.py"
@@ -341,8 +342,9 @@ class _MavenTierProject(unittest.TestCase):
         for name in help_names:
             self.assertIn(name, help_text, f"the help names {name!r}; help={help_text!r}")
         self.assertEqual(self.mvn_calls(), [], f"no maven run; {self.where(result)}")
-        self.assertEqual(self.board.events, [],
-                         f"no board call; events={[e[1:3] for e in self.board.events]!r}")
+        self.assertEqual(beyond_the_callers_session_read([e[1:3] for e in self.board.events]), [],
+                         f"no board call but the caller's session read; "
+                         f"events={[e[1:3] for e in self.board.events]!r}")
 
 
 # ── AC2 — the argv ─────────────────────────────────────────────────────────

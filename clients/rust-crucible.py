@@ -3313,6 +3313,26 @@ def main():
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard (below), never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "check": ("clippy --crate <crate> — one crate's clippy",),
+        "lint": ("workspace-clippy — the workspace's clippy, as the gate runs it",),
+        "e2e": ("docker-up — the e2e services up",),
+        "docker-up": ("docker-e2e-gate --agent <agentId> — the docker-infra tier, "
+                      "for a CR that touches it",
+                      "docker-down — the services down"),
+        "docker-e2e-gate": ("docker-down — the services down",),
+        "clippy": ("smoke-test --agent <agentId> — the workspace, without coverage",),
+        "regression": ("workspace-regression --agent <agentId> — the workspace, "
+                       "with coverage",),
+        "smoke-test": ("regression-ingest --agent <agentId> --crates <crates> — "
+                       "per-crate coverage",
+                       "clippy --crate <crate> — one crate's clippy"),
+        "workspace-regression": ("regression-ingest --agent <agentId> --crates <crates> — "
+                                 "per-crate coverage",),
+        "regression-ingest": ("workspace-clippy — the workspace's clippy, as the "
+                              "gate runs it",),
+    })
 
     r = sub.add_parser("register",
                        help="Register / heartbeat an agent. TDD roles must bind a "

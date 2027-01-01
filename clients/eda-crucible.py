@@ -1862,7 +1862,8 @@ def _file_compile(setting, run_id, result, silent=None):
     """File a run that left no result as a compile record carrying its
     captured output (pytest's error line among it), closing `run_id`;
     `silent` is what the record says when the run printed nothing (pytest's
-    no-report text when not given)."""
+    no-report text when not given). Returns the board's answer when it
+    refused the record, else None."""
     payload = {"projectKey": setting.project_key, "format": "python",
                "errors": ((result.stdout or "").strip()
                           or silent or _axi().PYTEST_NO_REPORT_TEXT),
@@ -1876,6 +1877,7 @@ def _file_compile(setting, run_id, result, silent=None):
     print(f"ingest compile ({_STACK}): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
+    return None if resp.get("ok") else resp
 
 
 def _run_pytest(verb, setting, key, selection, tier):
@@ -1973,8 +1975,10 @@ def _file_pytest_run(verb, setting, key, tier, run_id, result, narrator,
         return _PytestRun(key, VERDICT_FAIL, _figures(leaked), leaked,
                           warnings + _board_warnings(leaked)
                           + [_no_report_warning(verb, result)], skipped, False)
-    _file_compile(setting, run_id, result)
-    return _PytestRun(key, VERDICT_FAIL, None, None,
+    # A refused record's answer rides the run, so the envelope carries the
+    # board's words.
+    refused = _file_compile(setting, run_id, result)
+    return _PytestRun(key, VERDICT_FAIL, None, refused,
                       warnings + [_no_report_warning(verb, result)], skipped,
                       False)
 
@@ -2255,7 +2259,7 @@ def _file_gate_run(verb, setting, entry, launch, tier, run_id, result, held,
         ingest_compile=lambda ran: _file_compile(
             setting, run_id, ran,
             f"{launch.reporter} exited {ran.returncode} having written no "
-            f"event and printed nothing"),
+            f"event and printed nothing") and None,
         no_report_warning=lambda ran: _axi().no_report_warning(
             _gate_subject(verb, launch), _GATE_STREAM_FILE, ran.returncode,
             ran.stdout or ""),
@@ -2853,8 +2857,10 @@ def cmd_test(args):
             verb, project_dir, agent,
             "test runs the paths or node ids --tests names, and none was given; "
             "nothing was run",
-            [f"name them: test --tests <path or node id> …, or run a tier verb "
-             f"({', '.join(_entry_tiers())}, regression)"])
+            ["name them: test --tests <path-or-node-id> …",
+             "or run a tier verb: " + ", ".join(f"`{tier} --agent <agentId>`" for tier in
+                                               (*_entry_tiers(), "regression")),
+             "scope — what the scoped gate would run"])
     return _run_selection(verb, args, args.tests, None)
 
 
@@ -4343,6 +4349,11 @@ def main():
     # The subcommand is OPTIONAL: a bare invocation falls through to the live
     # dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "check": ("drc — KiCad's design and electrical rule checks",),
+        "integration": ("scope — what the scoped gate would run",),
+    })
     _add_lifecycle_verbs(sub)
     _add_plan_verbs(sub)
     _add_tier_verbs(sub)

@@ -31,9 +31,8 @@ Three behaviours pinned, each run against all five clients:
      cycle already `done`) -> help[] names `cr-close --commit <sha>` and
      must NOT offer `cycle-activate`. Paired with (1), this proves the hint
      is genuinely conditional, not merely reworded (CR AC, verbatim).
-  3. `cycle-activate` is UNCHANGED -- help[] keeps naming the literal
-     `cycle-done <id>` placeholder template. This is a PIN: GREEN must not
-     regress it while rewriting `cycle-done`'s ternary.
+  3. `cycle-activate` names `cycle-done` with the id of the cycle it
+     activated: an answer fills in the ids it holds.
 
 Seam chosen: drive each client's REAL `main()` argparse dispatch (the actual
 `cmd_cycle_done` / `cmd_cycle_activate` -> `_cycle_transition` path),
@@ -72,6 +71,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest import mock
 from tests.client import TEST_INSTALL_CLIENTS
 
@@ -114,14 +114,21 @@ def _open_plans_response(plans):
     return {"ok": True, "plans": plans}
 
 
-class _StateDerivedHelpBehaviorMixin:
+if TYPE_CHECKING:
+    _MixinBase = unittest.TestCase
+else:
+    _MixinBase = object
+
+
+class _StateDerivedHelpBehaviorMixin(_MixinBase):
     """Shared test bodies for CR-CRU-048 §S1/§S3. Concrete subclasses below
     set SCRIPT_PATH / MODULE_NAME / SCRIPT_FILENAME only -- NOT a
-    unittest.TestCase itself, so it is never collected standalone."""
+    unittest.TestCase itself, so it is never collected standalone (it is
+    typed as one only for the type checker)."""
 
-    SCRIPT_PATH = None
-    MODULE_NAME = None
-    SCRIPT_FILENAME = None
+    SCRIPT_PATH: Path
+    MODULE_NAME: str
+    SCRIPT_FILENAME: str
     PROJECT_KEY = "test-key-help-state-derived"
     # Only arduino-crucible.py requires CRUCIBLE_PROJECT_NAME in `.env` (it
     # exits before reaching cycle-transition logic without it -- confirmed by
@@ -193,13 +200,13 @@ class _StateDerivedHelpBehaviorMixin:
         self.assertIs(axi.get("ok"), True)
         help_list = axi.get("help") or []
         self.assertEqual(
-            help_list, ["cycle-activate 211", "status"],
+            help_list, ["cycle-activate 211 --agent test-agent", "status"],
             f"§S1: cycle-done with a later PENDING cycle (211) must name "
             f"`cycle-activate 211`, not the static `cr-close` hint; "
             f"got help={help_list!r}"
         )
         self.assertNotIn(
-            "cr-close --commit <sha>", help_list,
+            "cr-close --commit <sha> --agent test-agent", help_list,
             f"§S1: a plan with a pending cycle remaining must NOT offer "
             f"cr-close; got help={help_list!r}"
         )
@@ -230,7 +237,10 @@ class _StateDerivedHelpBehaviorMixin:
         self.assertIs(axi.get("ok"), True)
         help_list = axi.get("help") or []
         self.assertEqual(
-            help_list, ["cr-close --commit <sha>", "status"],
+            help_list, ["cr-close --commit <sha> --agent test-agent", "status",
+                        "cycle-add <label> --plan plan-open-2 --kind fix --agent test-agent "
+                        "— one more cycle, a fix",
+                        "pre-merge-gate --agent test-agent --cycle 221 — the gate before the merge"],
             f"§S1: cycle-done closing the LAST cycle (no cycle remains "
             f"pending/active) must name `cr-close --commit <sha>`; "
             f"got help={help_list!r}. (May already pass today -- the static "
@@ -244,7 +254,7 @@ class _StateDerivedHelpBehaviorMixin:
 
     # -- Scenario 3 (pin): cycle-activate unchanged --------------------------
 
-    def test_cycle_activate_still_offers_cycle_done_placeholder_template(self):
+    def test_cycle_activate_names_the_cycle_done_of_the_cycle_it_activated(self):
         plans = _open_plans_response([
             {"planId": "plan-open-3", "cr": "CR-STATE-3", "status": "open",
              "cycles": [
@@ -261,13 +271,16 @@ class _StateDerivedHelpBehaviorMixin:
         self.assertEqual(axi.get("verb"), "cycle-activate")
         self.assertIs(axi.get("ok"), True)
         help_list = axi.get("help") or []
-        self.assertEqual(
-            help_list, ["cycle-done <id>", "status"],
-            f"§S1 PIN: cycle-activate's help[] must remain the literal "
-            f"`cycle-done <id>` placeholder template -- unchanged behaviour "
-            f"GREEN must not regress while rewriting cycle-done's ternary; "
-            f"got help={help_list!r}"
+        self.assertIn(
+            "cycle-done 230 --agent test-agent", help_list,
+            f"cycle-activate's help[] names `cycle-done` with the id of the "
+            f"cycle it activated; got help={help_list!r}"
         )
+        self.assertNotIn("cycle-done <id> --agent test-agent", help_list,
+                         f"the id it holds is filled in; got help={help_list!r}")
+        self.assertFalse(
+            any(h.startswith("cr-close") for h in help_list),
+            f"a cycle just activated is not closed over; got help={help_list!r}")
 
 
 # ── Concrete per-client subclasses (§S3 -- asserted per client) ─────────────

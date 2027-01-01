@@ -43,6 +43,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -82,8 +83,21 @@ VERB = "project-create"
 PROJECT_CREATE_HELP = ("Create this project on the board, or find it, by its "
                        "token; print its key (`--write-env` writes it to .env).")
 
-#: The envelope's `help` on every outcome the spec states it for.
-ENVELOPE_HELP = ["register --agent <id> --role ORCHESTRATOR", "project-meta"]
+#: The agent a drive names by default.
+DRIVE_AGENT = "orch-1"
+
+#: The envelope's `help` on every outcome the spec states it for, for a drive
+#: by `DRIVE_AGENT`: the agent's id is filled in, since the answer holds it.
+ENVELOPE_HELP = [f"register --agent {DRIVE_AGENT} --role ORCHESTRATOR",
+                 f"project-meta --agent {DRIVE_AGENT}"]
+
+
+def envelope_help_without_env(root, token, name="Widget Works"):
+    """The envelope's `help` after a drive that asked for no `.env`: the same
+    call with `--write-env` first, its values as given, then `ENVELOPE_HELP`."""
+    return [f"{VERB} --project-dir {shlex.quote(str(root))} --name {shlex.quote(name)} "
+            f"--token {shlex.quote(token)} --agent {DRIVE_AGENT} --write-env "
+            f"— the same call, its key written to .env", *ENVELOPE_HELP]
 
 #: The fields every `project-create` envelope carries beside the fleet's own.
 ENVELOPE_FIELDS = ("projectKey", "created", "source", "name", "metadata",
@@ -492,7 +506,7 @@ def make_project_dir(board_url, env_bytes=None):
     return root
 
 
-def drive(fleet, project_dir, *extra, client="python", agent="orch-1",
+def drive(fleet, project_dir, *extra, client="python", agent=DRIVE_AGENT,
           name="Widget Works", token="widget-works",  # noqa: S107 -- a project token, not a secret
           project_dir_arg=None,
           cwd=None, with_project_dir=True):
