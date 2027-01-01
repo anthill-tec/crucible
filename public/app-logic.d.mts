@@ -1161,3 +1161,24 @@ export declare function timelineJoinFlags<F extends TimelineFlagLike>(
   view: { since: number; until: number },
   widthPx: number,
 ): Array<{ at: number; last: number; icon: string; flags: F[] }>;
+export declare function noun(n: number, word: string): string;
+export interface GoalCardFacts {
+  goal: string;
+  summary: "registered" | "none" | "unreadable";
+  withdrawn: boolean;
+  promise: string;
+  under: string | null;
+  title: string;
+  release: string | null;
+  crs: number;
+  points: number;
+  merged: number;
+  unpointed: number;
+  figures: string;
+}
+export declare function goalCard(
+  goal: string,
+  read: { goals?: ReadonlyArray<{ id: string; promise?: string; under?: string; withdrawn?: true }>; undescribed?: readonly string[] } | null,
+  entries: ReadonlyArray<{ goal?: string; points?: number; status?: string; lifecycle?: { state?: string } | null }>,
+  release: string | null,
+): GoalCardFacts;

@@ -2903,6 +2903,8 @@ if (typeof window !== "undefined") {
     timelineFlagsNumber,
     timelineFlagsDrawnPx,
     timelineJoinFlags,
+    noun,
+    goalCard,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {
@@ -3540,4 +3542,49 @@ export function timelineJoinFlags(flags, view, widthPx) {
     groups.push(open);
   }
   return groups;
+}
+
+/** A count with its noun agreeing: 1 CR, 2 CRs. */
+export function noun(n, word) {
+  return n === 1 ? word : `${word}s`;
+}
+
+const GOAL_NO_SUMMARY = "no summary for this goal";
+const GOAL_UNREADABLE = "its summary can't be read now";
+
+/**
+ * A goal's card, as facts: what the card beside a goal says, and the goal's
+ * button's title before any click. `read` is the project's goals as
+ * `GET …/goals` answers them, or `null` while that read has not come or where
+ * it failed; `entries` the CRs of the release on show (the whole queue where
+ * none is), `release` that release or `null`. The goal is compared as written;
+ * a dead CR is not counted; merged is `roadmapMerged`'s rule.
+ */
+export function goalCard(goal, read, entries, release) {
+  const held = read === null ? undefined : (read.goals ?? []).find((g) => g.id === goal);
+  const summary = read === null ? "unreadable" : held === undefined ? "none" : "registered";
+  const withdrawn = summary === "registered" && held.withdrawn === true;
+  const promise =
+    summary === "registered" ? held.promise ?? GOAL_NO_SUMMARY : summary === "none" ? GOAL_NO_SUMMARY : GOAL_UNREADABLE;
+  const under = summary === "registered" && typeof held.under === "string" && held.under !== "" ? held.under : null;
+  const oneLine = promise.replace(/[\r\n]+/g, " ");
+  const title = withdrawn ? `withdrawn · ${oneLine}` : oneLine;
+  let crs = 0;
+  let points = 0;
+  let merged = 0;
+  let unpointed = 0;
+  for (const entry of entries) {
+    if (entry?.goal !== goal || isDeadCr(entry)) continue;
+    crs += 1;
+    if (typeof entry.points === "number" && Number.isFinite(entry.points)) {
+      points += entry.points;
+      if (roadmapMerged(entry)) merged += entry.points;
+    } else {
+      unpointed += 1;
+    }
+  }
+  const figures =
+    `${release ?? "all releases"}: ${crs} ${noun(crs, "CR")}, ${points} ${noun(points, "point")}, ${merged} merged` +
+    (unpointed > 0 ? `, ${unpointed} without points` : "");
+  return { goal, summary, withdrawn, promise, under, title, release: release ?? null, crs, points, merged, unpointed, figures };
 }
