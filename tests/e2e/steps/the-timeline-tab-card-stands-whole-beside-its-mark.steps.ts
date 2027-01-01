@@ -642,3 +642,152 @@ Step("no event's icon or number touches another's, at the release's fit and two 
     await expectNoIconTouches(page, `${String(zoom)} zoom${zoom === 1 ? "" : "s"} in`);
   }
 });
+
+// ── the wheel over a card ──────────────────────────────────────────────────
+
+interface Shown {
+  since: number;
+  until: number;
+}
+
+async function viewShown(page: Page): Promise<Shown> {
+  return page.getByTestId("timeline-view").evaluate((el) => ({ since: Number(el.getAttribute("data-since")), until: Number(el.getAttribute("data-until")) }));
+}
+
+const R_FIX = '[data-testid="timeline-run"][data-run-id="r-fix"]';
+const CARD_HEAD = '[data-testid="timeline-card"]:not([hidden]) [data-testid="timeline-card-head"]';
+
+/** The pointer on the mark at `selector` until its card stands, then onto the card: its box, and its first line. */
+async function ontoItsCard(page: Page, selector: string): Promise<{ card: Rect; head: string }> {
+  await settled(page);
+  const mark = await boxOf(page, selector);
+  expect(mark, `${selector} is drawn`).not.toBeNull();
+  await pointAt(page, mark!);
+  const card = await theCard(page);
+  expect(card, "its card stands").not.toBeNull();
+  const head = await page.evaluate((sel) => document.querySelector(sel)?.textContent ?? "", CARD_HEAD);
+  await page.mouse.move(Math.round(card!.x + card!.width / 2), Math.round(card!.y + Math.min(card!.height / 2, 40)), { steps: 10 });
+  await page.waitForTimeout(400);
+  const still = await theCard(page);
+  expect(still, "the pointer on the card keeps it").not.toBeNull();
+  const under = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid="timeline-card"]') != null,
+    [Math.round(card!.x + card!.width / 2), Math.round(card!.y + Math.min(card!.height / 2, 40))],
+  );
+  expect(under, "the pointer stands over the card").toBe(true);
+  return { card: still!, head };
+}
+
+/** Whether the card standing now goes from here on: watched in the page, so no later card hides it. */
+async function watchTheCardGo(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __cardWent?: boolean };
+    w.__cardWent = false;
+    const card = document.querySelector('[data-testid="timeline-card"]:not([hidden])');
+    if (card === null) return;
+    new MutationObserver(() => {
+      if ((card as HTMLElement).hidden) w.__cardWent = true;
+    }).observe(card, { attributes: true, attributeFilter: ["hidden"] });
+  });
+}
+
+async function viewMovedFrom(page: Page, before: Shown): Promise<Shown> {
+  await expect.poll(async () => (await viewShown(page)).since, { message: "the view moves", timeout: 3_000 }).not.toBe(before.since);
+  return viewShown(page);
+}
+
+Step("a plain turn of the wheel over a run's card moves the view as the same turn over the chart does, and the card, not pinned, goes with it", async ({ page }) => {
+  await ontoItsCard(page, R_FIX);
+  await watchTheCardGo(page);
+  const before = await viewShown(page);
+  await page.mouse.wheel(0, 120);
+  const byCard = await viewMovedFrom(page, before);
+  expect(byCard.until - byCard.since, "moved, not zoomed").toBe(before.until - before.since);
+  expect(byCard.since, "a turn down: later").toBeGreaterThan(before.since);
+  expect(await page.evaluate(() => (window as unknown as { __cardWent?: boolean }).__cardWent), "the card, not pinned, went with the turn").toBe(true);
+
+  await noCard(page);
+  const chart = await boxOf(page, '[data-testid="timeline-view"]');
+  expect(chart, "the chart is drawn").not.toBeNull();
+  await page.mouse.move(Math.round(chart!.x + chart!.width / 2), Math.round(chart!.y + 4));
+  await page.mouse.wheel(0, 120);
+  const byChart = await viewMovedFrom(page, byCard);
+  expect(byChart.since - byCard.since, "the same turn over the chart moves the view as far").toBe(byCard.since - before.since);
+});
+
+Step("a card pinned by a click stays by its mark when a turn of the wheel over it moves the view", async ({ page }) => {
+  await noCard(page);
+  await settled(page);
+  const icon = await boxOf(page, ALONE);
+  expect(icon, "the event alone is drawn").not.toBeNull();
+  await page.mouse.click(Math.round(icon!.x + icon!.width / 2), Math.round(icon!.y + icon!.height / 2));
+  const card = await theCard(page);
+  expect(card, "its card stands").not.toBeNull();
+  await expect(page.locator('[data-testid="timeline-card"]:not([hidden])')).toHaveAttribute("data-pinned", "true");
+  const head = await page.evaluate((sel) => document.querySelector(sel)?.textContent ?? "", CARD_HEAD);
+  await page.mouse.move(Math.round(card!.x + card!.width / 2), Math.round(card!.y + Math.min(card!.height / 2, 24)), { steps: 10 });
+  await page.waitForTimeout(300);
+
+  const before = await viewShown(page);
+  await page.mouse.wheel(0, -120);
+  const after = await viewMovedFrom(page, before);
+  expect(after.since, "a turn up: earlier").toBeLessThan(before.since);
+  await settled(page);
+  const moved = await theCard(page);
+  expect(moved, "the pinned card stays").not.toBeNull();
+  await expect(page.locator('[data-testid="timeline-card"]:not([hidden])')).toHaveAttribute("data-pinned", "true");
+  expect(await page.evaluate((sel) => document.querySelector(sel)?.textContent ?? "", CARD_HEAD), "the event alone's own card").toBe(head);
+  const now = await boxOf(page, ALONE);
+  expect(now, "the event alone is still drawn").not.toBeNull();
+  expect(now!.x, "its icon moved on with the view").toBeGreaterThan(icon!.x);
+  expect.soft(moved!.y, `the card (${show(moved!)}) stands below its icon (${show(now!)})`).toBeGreaterThanOrEqual(now!.bottom - STILL);
+  expect.soft(moved!.x < now!.right && now!.x < moved!.right, `the card (${show(moved!)}) stands by its icon (${show(now!)})`).toBe(true);
+  await page.keyboard.press("Escape");
+  await noCard(page);
+});
+
+Step("over the forty events' card a turn down scrolls its list while it can scroll, the view left where it was, and at the list's end moves the view", async ({ page }) => {
+  await ontoItsCard(page, FORTY);
+  const scroller = async (to?: number): Promise<{ top: number; most: number } | null> =>
+    page.evaluate((set) => {
+      const c = document.querySelector('[data-testid="timeline-card"]:not([hidden])');
+      if (c === null) return null;
+      const el = [c, ...Array.from(c.querySelectorAll("*"))].find((e) => {
+        const o = getComputedStyle(e).overflowY;
+        return (o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight + 1;
+      });
+      if (el === undefined) return null;
+      if (set !== null) el.scrollTop = set === -1 ? el.scrollHeight : set;
+      return { top: el.scrollTop, most: el.scrollHeight - el.clientHeight };
+    }, to ?? null);
+  const first = await scroller(0);
+  expect(first, "the forty's card scrolls within itself").not.toBeNull();
+  const before = await viewShown(page);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(async () => (await scroller())?.top ?? 0, { message: "the turn scrolls the card's list", timeout: 3_000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  expect(await viewShown(page), "the view left where it was").toEqual(before);
+
+  const end = await scroller(-1);
+  expect(end!.top, "the list at its end").toBeGreaterThanOrEqual(end!.most - 1);
+  await page.waitForTimeout(100);
+  await page.mouse.wheel(0, 120);
+  const moved = await viewMovedFrom(page, before);
+  expect(moved.since, "at the list's end, a turn down moves the view later").toBeGreaterThan(before.since);
+  await noCard(page);
+});
+
+Step("a turn of the wheel with Ctrl over a run's card zooms the view in, as over the chart", async ({ page }) => {
+  await ontoItsCard(page, R_FIX);
+  const before = await viewShown(page);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(async () => {
+      const v = await viewShown(page);
+      return v.until - v.since;
+    }, { message: "a turn away with Ctrl zooms in", timeout: 3_000 })
+    .toBeLessThan(before.until - before.since);
+  await noCard(page);
+});

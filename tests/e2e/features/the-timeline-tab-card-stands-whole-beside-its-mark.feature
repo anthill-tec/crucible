@@ -20,6 +20,11 @@ Feature: the Timeline tab's card stands whole beside its mark, and the way back 
   It is at most as high as that room, and scrolls within itself beyond it.
   The pointer still reaches the card from its mark.
 
+  A turn of the wheel over a card does what it does over the chart: a plain
+  turn moves the view, and a card that isn't pinned goes with it, while a
+  pinned one stays by its mark; over a card whose own list can still scroll
+  that way, it scrolls the list; with Ctrl, it zooms the view.
+
   Events join by what they draw: no icon or number touches another, at the
   release's fit of ten days with 90 rulings and 23 gates, and two zooms in.
 
@@ -77,6 +82,24 @@ Feature: the Timeline tab's card stands whole beside its mark, and the way back 
     And I turn the Timeline's events on
     And I fit the timeline to the release
     Then no event's icon or number touches another's, at the release's fit and two zooms in
+
+    Examples:
+      | run | font                |
+      | 1   | this machine's font |
+      | 2   | DejaVu Sans Mono    |
+
+  Scenario Outline: with <font>, a turn of the wheel over a card moves the view as over the chart, scrolls the card's list while it can scroll, and zooms with Ctrl
+    Given a project named "Timeline Cards Wheel <run> Project" is registered
+    And the page draws its mono font with "<font>"
+    And its release holds the CR whose work moved between lanes, runs at its ends, an event alone and forty events at one moment
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I turn the Timeline's events on
+    And I fit the timeline to the CR in progress
+    Then a plain turn of the wheel over a run's card moves the view as the same turn over the chart does, and the card, not pinned, goes with it
+    And a card pinned by a click stays by its mark when a turn of the wheel over it moves the view
+    And over the forty events' card a turn down scrolls its list while it can scroll, the view left where it was, and at the list's end moves the view
+    And a turn of the wheel with Ctrl over a run's card zooms the view in, as over the chart
 
     Examples:
       | run | font                |
