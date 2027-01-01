@@ -115,14 +115,34 @@ function readWords(testids: string[]): Word[] {
   return out;
 }
 
+/** The lanes' room (the box round the lanes that scrolls them and holds no axis tick) scrolled to its top or its foot. */
+function scrollRoom(page: Page, to: "top" | "foot"): Promise<void> {
+  return page.evaluate((where) => {
+    const lane = document.querySelector('[data-testid="timeline-lane"]');
+    for (let a = lane?.parentElement ?? null; a !== null; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if ((s.overflowY === "auto" || s.overflowY === "scroll") && a.querySelector('[data-testid="timeline-axis-tick"]') === null) {
+        a.scrollTop = where === "foot" ? a.scrollHeight : 0;
+        break;
+      }
+    }
+    return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }, to);
+}
+
 Step("the time axis stands beneath every lane", async ({ page }) => {
   await expect(page.getByTestId("timeline-axis-tick").first()).toBeVisible();
+  // The lanes scroll in a room of their own above the axis: scrolled to its
+  // foot, the lowest lane stands whole above the axis, reached and not under
+  // it. The room goes back to its top after.
+  await scrollRoom(page, "foot");
   const lanes = await boxesOf(page, "timeline-lane", "data-lane");
   const ticks = await boxesOf(page, "timeline-axis-tick", "data-at");
   expect(lanes.length, "the CR draws its lanes").toBeGreaterThan(1);
   expect(ticks.length, "the axis has ticks").toBeGreaterThan(1);
   const lowestLane = Math.max(...lanes.map((l) => l.bottom));
   for (const t of ticks) expect(t.top, `the tick at ${t.id} stands beneath the lanes`).toBeGreaterThanOrEqual(lowestLane - 1);
+  await scrollRoom(page, "top");
 });
 
 Step("each run is a tick under its session's spend, at its own time", async ({ page }) => {
@@ -146,22 +166,32 @@ Step("each run is a tick under its session's spend, at its own time", async ({ p
 
 Step("no word on the timeline is cut, and none lies over a run, a state change or a spend", async ({ page }) => {
   await expect(page.getByTestId("timeline-summary")).toBeVisible();
-  const words = await page.evaluate(readWords, WORDS);
-  for (const testid of ["timeline-idle", "timeline-not-started", "timeline-done", "timeline-abandoned", "timeline-cycle", "timeline-lane-label", "timeline-axis-tick"]) {
-    expect(words.filter((w) => w.testid === testid).length, `the CR draws words of ${testid}`).toBeGreaterThan(0);
-  }
-  for (const w of words) expect(w.cutBy, `"${w.text}" (${w.testid}) is whole`).toBeNull();
-
-  const marks: Array<Box & { testid: string }> = [];
-  for (const testid of MARKS) {
-    for (const b of await boxesOf(page, testid, testid === "timeline-run" ? "data-run-id" : "data-session-id")) marks.push({ ...b, testid });
-  }
-  for (const w of words.filter((x) => AMONG_MARKS.includes(x.testid))) {
-    for (const m of marks) {
-      const over = w.box.left < m.right - 0.5 && m.left < w.box.right - 0.5 && w.box.top < m.bottom - 0.5 && m.top < w.box.bottom - 0.5;
-      expect(over, `"${w.text}" (${w.testid}) lies over ${m.testid} ${m.id}`).toBe(false);
+  // The lanes scroll in a room of their own: the words are read with the room
+  // at its top and at its foot. Each word is whole in one of the two, and in
+  // each reading the words then in sight lie over none of the marks.
+  const readings: Word[][] = [];
+  for (const to of ["top", "foot"] as const) {
+    await scrollRoom(page, to);
+    const words = await page.evaluate(readWords, WORDS);
+    const marks: Array<Box & { testid: string }> = [];
+    for (const testid of MARKS) {
+      for (const b of await boxesOf(page, testid, testid === "timeline-run" ? "data-run-id" : "data-session-id")) marks.push({ ...b, testid });
     }
+    for (const w of words.filter((x) => x.cutBy === null && AMONG_MARKS.includes(x.testid))) {
+      for (const m of marks) {
+        const over = w.box.left < m.right - 0.5 && m.left < w.box.right - 0.5 && w.box.top < m.bottom - 0.5 && m.top < w.box.bottom - 0.5;
+        expect(over, `"${w.text}" (${w.testid}) lies over ${m.testid} ${m.id}`).toBe(false);
+      }
+    }
+    readings.push(words);
   }
+  await scrollRoom(page, "top");
+  const [atTop, atFoot] = readings as [Word[], Word[]];
+  for (const testid of ["timeline-idle", "timeline-not-started", "timeline-done", "timeline-abandoned", "timeline-cycle", "timeline-lane-label", "timeline-axis-tick"]) {
+    expect(atTop.filter((w) => w.testid === testid).length, `the CR draws words of ${testid}`).toBeGreaterThan(0);
+  }
+  expect(atFoot.length, "the same words are drawn with the room at its foot").toBe(atTop.length);
+  atTop.forEach((w, i) => expect(w.cutBy === null || atFoot[i]?.cutBy === null, `"${w.text}" (${w.testid}) is whole`).toBe(true));
 });
 
 Step("fit stands beside − and +, lit while the view is fitted", async ({ page }) => {

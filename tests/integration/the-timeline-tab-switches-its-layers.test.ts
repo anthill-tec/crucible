@@ -35,6 +35,7 @@ import {
   type SwitchName,
 } from "../helpers/timeline-tab-board";
 import { MINUTE, ODD_EVENT_TEXT, ORCH, ORCH_LANE, T, defaultRecords } from "../helpers/timeline-tab-records";
+import { cardSays, hoverOn } from "../helpers/timeline-card";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -82,17 +83,20 @@ function runKeyItems(): string[] {
 }
 
 describe("the Timeline's four switches", () => {
-  test("spend, runs, cycles and events stand in that order, each saying its name; spend, runs and cycles are on at first, events off", async () => {
+  test("spend, runs, cycles and events stand in that order, each saying its name; spend, runs and cycles are on at first, events off; the links' two follow them", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
 
     const drawn = switches();
-    expect(drawn.map((s) => s.getAttribute("data-switch")), "exactly the four, no switch for a link of any kind").toEqual(NAMES);
-    drawn.forEach((s, i) => expect(squash(s)).toContain(NAMES[i]!));
+    const all = [...NAMES, "agent links", "other projects"];
+    expect(drawn.map((s) => s.getAttribute("data-switch")), "the four, then agent links and other projects").toEqual(all);
+    drawn.forEach((s, i) => expect(squash(s)).toContain(all[i]!));
     expect(drawn.map((s) => s.getAttribute("aria-pressed")), "each says to a screen reader whether it is on").toEqual([
       "true",
       "true",
       "true",
       "false",
+      "false",
+      "true",
     ]);
   });
 
@@ -191,7 +195,7 @@ describe("events are off at first, and on they are flags with their words", () =
     expect((globalThis as Record<string, unknown>).__timelinePwned).toBeUndefined();
   });
 
-  test("an event's flag says its kind, then its text, as the drawing's ruling: fix all", async () => {
+  test("an event's icon draws no words, and its card says its kind, then its text, as the drawing's ruling: fix all", async () => {
     const board = defaultBoard();
     board.records.events.push({ id: 43, type: "ruling", reporter: ORCH, lane: ORCH_LANE, at: T + 60 * MINUTE, cr: "CR-C", text: "fix all" });
     await mountTimeline(board, TIMELINE_PATH);
@@ -199,8 +203,11 @@ describe("events are off at first, and on they are flags with their words", () =
 
     const flag = mark("timeline-event", "data-event-id", "43");
     expect(laneHolding(flag)).toBe(ORCH_LANE);
-    const words = squash(flag);
-    expect(words, "the flag's words say its kind").toContain("ruling");
+    expect(flag.getAttribute("data-icon"), "a ruling's icon").toBe("ruling");
+    expect(squash(flag), "the icon draws no words").toBe("");
+    await hoverOn(flag);
+    const words = cardSays();
+    expect(words, "the card says its kind").toContain("ruling");
     expect(words, "and its text").toContain("fix all");
     expect(words.indexOf("ruling"), "the kind before the text").toBeLessThan(words.indexOf("fix all"));
   });

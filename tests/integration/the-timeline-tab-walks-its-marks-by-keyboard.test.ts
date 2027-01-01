@@ -29,6 +29,7 @@ import {
 } from "../helpers/timeline-tab-board";
 import { MINUTE, clockIn } from "../helpers/timeline-tab-records";
 import { isMark, keyOf, laneMarks, liveBoard, press, settleTwice, tabStops, timeOf, walk } from "../helpers/timeline-tab-marks";
+import { card, cardSays, cards, focusOn } from "../helpers/timeline-card";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -159,5 +160,80 @@ describe("a mark that has the focus keeps it", () => {
 
     expect(marks("timeline-run", "data-run-id", "r-red-3"), "the report is drawn on RED's lane").toHaveLength(1);
     expect(keyOf(document.activeElement), "the mark keeps the focus").toBe(focused);
+  });
+});
+
+/** A report arrives two minutes on, and the frame that says so draws the lanes again. */
+async function aReportArrives(board: ReturnType<typeof liveBoard>, id: string): Promise<void> {
+  setSystemTime(new Date(NOW + 2 * MINUTE));
+  board.records.runs.push({ id, agentId: "red-3", kind: "test", at: NOW + MINUTE, outcome: "failed", lane: "role:RED", session: "s-red-3" });
+  await frame("events");
+  await settleTwice();
+  expect(marks("timeline-run", "data-run-id", id), "the report is drawn: the lanes were drawn again").toHaveLength(1);
+}
+
+/** The one element the keyboard's focus stands on. */
+const focused = (): HTMLElement | null => document.activeElement as HTMLElement | null;
+
+// However a mark took the focus (a click, Tab, focus(), the arrows), it keeps
+// it through every redraw, with its own card; one gone from the view gives
+// the focus to the view, never to another mark.
+describe("a mark that took the focus however it came keeps it, with its own card, through a redraw", () => {
+  test("a mark given the focus by focus(), not by the arrows nor as the view's stop, keeps it and its card when a report draws the lanes again", async () => {
+    const board = liveBoard();
+    await mountTimeline(board, TIMELINE_PATH);
+    const run = marks("timeline-run", "data-run-id", "r-red-1");
+    expect(run, "CR-C's first run is drawn").toHaveLength(1);
+    expect(tabStops()[0], "the run is not the view's stop").not.toBe(run[0]);
+    const key = keyOf(run[0]!);
+    await focusOn(run[0]!);
+    expect(keyOf(focused()), "the run has the focus").toBe(key);
+    const words = cardSays();
+
+    await aReportArrives(board, "r-red-3");
+
+    expect(keyOf(focused()), "the run keeps the focus").toBe(key);
+    expect(focused()!.isConnected, "on its new self").toBe(true);
+    expect(cards(), "one card").toHaveLength(1);
+    expect(cardSays(), "the run's own card").toBe(words);
+    expect(tabStops(), "the view's one stop is the run").toEqual([focused()!]);
+  });
+
+  test("a gate whose card the keyboard pinned keeps the focus, and its card stays pinned, when a report draws the lanes again", async () => {
+    const board = liveBoard();
+    await mountTimeline(board, TIMELINE_PATH, { "crucible.timeline.layers": "spend:on,runs:on,cycles:on,events:on" });
+    const gate = marks("timeline-gate", "data-gate-id", "g-c-1");
+    expect(gate, "CR-C's failed gate is drawn").toHaveLength(1);
+    const key = keyOf(gate[0]!);
+    await focusOn(gate[0]!);
+    await press("Enter");
+    expect(card().getAttribute("data-pinned"), "Enter pinned the gate's card").toBe("true");
+    const words = cardSays();
+
+    await aReportArrives(board, "r-red-4");
+
+    expect(keyOf(focused()), "the gate keeps the focus").toBe(key);
+    expect(focused()?.getAttribute("data-gate-id"), "the failed gate, no other").toBe("g-c-1");
+    expect(cards(), "one card").toHaveLength(1);
+    expect(cardSays(), "the gate's own card").toBe(words);
+    expect(card().getAttribute("data-pinned"), "still pinned").toBe("true");
+  });
+
+  test("a mark the view no longer holds after it moved gives the focus to the view, not to the first mark", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    const runs = all("timeline-run");
+    expect(runs.length, "runs are drawn").toBeGreaterThan(0);
+    const earliest = runs.reduce((a, b) => (timeOf(b) < timeOf(a) ? b : a));
+    const key = keyOf(earliest);
+    await focusOn(earliest);
+    expect(keyOf(focused()), "the earliest run has the focus").toBe(key);
+
+    await press("PageDown");
+    expect(timeOf(earliest), "the view moved past the run").toBeLessThan(view().since);
+    expect(all("timeline-run").map(keyOf), "the run is drawn no more").not.toContain(key);
+
+    const now = focused();
+    expect(isMark(now), "no mark took the focus").toBe(false);
+    expect(now?.getAttribute("data-testid"), "the view has it").toBe("timeline-view");
   });
 });

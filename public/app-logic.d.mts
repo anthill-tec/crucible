@@ -878,6 +878,14 @@ export declare function timelineSessionLost(
   lostAfterMs: number | null,
   now: number,
 ): boolean;
+export declare const TIMELINE_ASK_AGAIN_MS: number;
+export declare function timelineLostAskDue(
+  sessions: ReadonlyArray<{ endedAt?: number; status?: string; lastSeen?: number }>,
+  lostAfterMs: number | null,
+  atWork: { lastSeen: number; lostAfterMs: number; lost?: boolean } | null | undefined,
+  now: number,
+  failedAt?: number | null,
+): boolean;
 export declare function thresholdAsks<
   A extends { projectKey: string; agentId: string; lastSeen?: number; liveness?: string; role?: string },
 >(
@@ -887,9 +895,59 @@ export declare function thresholdAsks<
   asked: ReadonlyMap<string, { tries: number; last: number }>,
 ): { thresholds: Array<{ key: string; askAt: number }>; next: number };
 export declare function timelineExtentAt(
-  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
+  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number; lost?: boolean } },
   now: number,
+  lost?: boolean,
 ): { first: number; last: number };
+export interface TimelineFarSessionLike {
+  id: string;
+  lane: string;
+  cr?: string;
+  startedAt: number;
+  endedAt?: number;
+}
+export interface TimelineFarRunLike {
+  lane: string;
+  cr?: string;
+  at: number;
+  durationMs?: number;
+  outcome: string;
+}
+export interface TimelineFarStateLike {
+  session: string;
+  at: number;
+  state: string;
+}
+export declare function timelineRunStart(run: { at: number; durationMs?: number }): number;
+export declare function timelineFarCrs(
+  records: {
+    sessions?: readonly TimelineFarSessionLike[];
+    runs?: readonly TimelineFarRunLike[];
+    cycles?: ReadonlyArray<{ cr: string; startedAt: number; endedAt?: number }>;
+    states?: readonly TimelineFarStateLike[];
+  },
+  viewMs: number,
+  now: number,
+  onShow?: number,
+  crowd?: number,
+): Set<string>;
+export declare function timelineCrWork<S extends TimelineFarSessionLike>(
+  sessions: readonly S[],
+  runs: readonly TimelineFarRunLike[],
+  far: ReadonlySet<string>,
+  now: number,
+  states?: readonly TimelineFarStateLike[],
+): Array<{
+  id: string;
+  lane: string;
+  cr: string;
+  startedAt: number;
+  endedAt: number;
+  sessions: S[];
+  runs: number;
+  failed: number;
+  states: Record<string, number>;
+}>;
 export declare function timelineZoomView(view: TimelineStretch, which: "in" | "out"): TimelineStretch;
 export declare function timelineCanZoom(view: TimelineStretch, which: "in" | "out"): boolean;
 export declare function timelineReadsToMake(asked: readonly TimelineStretch[], view: TimelineStretch): TimelineStretch[];
@@ -906,6 +964,20 @@ export declare function timelineIdleSpells(
   sessions: readonly TimelineSessionLike[],
   now: number,
 ): Array<{ start: number; end: number }>;
+/** A role's lane's words about a scope: not started, done, abandoned, end unknown. */
+export declare function timelineLaneWords(
+  sessions: readonly TimelineSessionLike[],
+  scope: { first: number; last: number },
+  now: number,
+  runs?: ReadonlyArray<{ at: number }>,
+): Array<{ word: string; start: number; end: number }>;
+/** Every word a role's lane says about a scope, idle included, one at a time, sorted. */
+export declare function timelineLaneSays(
+  sessions: readonly TimelineSessionLike[],
+  scope: { first: number; last: number },
+  now: number,
+  runs?: ReadonlyArray<{ at: number }>,
+): Array<{ word: string; start: number; end: number }>;
 export declare function timelineOrchestratorIdle(
   sessions: readonly TimelineSessionLike[],
   started: readonly TimelineSessionLike[],
@@ -927,3 +999,165 @@ export declare function timelineSpendRise(
   now: number,
   telemetryWholeSince?: number,
 ): { rise: "reported" | "straight"; points: Array<{ at: number; usd: number }>; capUsd?: number; over: boolean };
+export interface TimelineLineParts {
+  day: string;
+  hour: number;
+  minute: number;
+}
+export declare function timelineLineTick(viewMs: number, widthPx: number): number;
+export declare function timelineLineSnap(at: number, tickMs: number, timeZone?: string): number;
+export declare function timelineLineClamp(at: number, first: number, now: number): number;
+export declare function timelineLineParts(at: number, timeZone?: string): TimelineLineParts;
+export declare function timelineLineFromParts(parts: TimelineLineParts, timeZone?: string): number;
+export declare function timelineLineStep(at: number, unit: "day" | "hour" | "minute", by: 1 | -1, timeZone?: string): number;
+export declare function timelineSpendAt(session: TimelineSessionLike, at: number, now: number, telemetryWholeSince?: number): { usd: number; approx: boolean } | null;
+export declare function timelineSpendSumAt(
+  sessions: TimelineSessionLike[],
+  at: number,
+  now: number,
+  telemetryWholeSince?: number,
+): { costs: Array<TimelineCostLike & { approx: boolean }>; unpriced: number };
+export declare function timelineAtWork<S extends TimelineSessionLike>(sessions: S[], at: number, now: number): S[];
+export declare function timelineCrsAtWork(sessions: Array<TimelineSessionLike & { cr?: string; role: string }>, at: number, now: number): Array<{ cr: string; roles: string[] }>;
+export declare function timelineLaneWordAt(
+  sessions: Array<TimelineSessionLike & { status?: string }>,
+  scope: { first: number; last: number },
+  at: number,
+  now: number,
+  runs?: Array<{ at: number }>,
+): "not-started" | "idle" | "done" | "abandoned" | "end-unknown" | null;
+export declare const TIMELINE_JOIN_PX: number;
+export interface TimelinePartyLike {
+  address: string;
+  project: string;
+  role?: string;
+  external?: boolean;
+  projectKey?: string;
+  orchestrator?: string;
+}
+export interface TimelineMessageLike {
+  store: string;
+  id: number;
+  at: number;
+  subject: string;
+  from: TimelinePartyLike;
+  recipients: readonly TimelinePartyLike[];
+}
+export interface TimelineLink {
+  kind: "start" | "report" | "message";
+  among: "agents" | "projects";
+  from: string;
+  to: string;
+  at: number;
+  session?: string;
+  message?: { store: string; id: number };
+  subject?: string;
+  cc?: boolean;
+}
+export interface TimelineLinkGroup<L extends { kind: string; among: string; from: string; to: string; at: number }> {
+  kind: L["kind"];
+  among: L["among"];
+  from: string;
+  to: string;
+  at: number;
+  last: number;
+  links: L[];
+}
+export declare function timelineLinks(
+  records: {
+    sessions?: ReadonlyArray<{ id: string; lane: string; startedAt: number; endedAt?: number; status: string; dispatchedBy?: string }>;
+    messages?: readonly TimelineMessageLike[];
+  },
+  projectKey: string,
+): TimelineLink[];
+export declare function timelineOtherProjects(
+  messages: readonly TimelineMessageLike[],
+  projectKey: string,
+): Array<{ lane: string; address: string; project: string; projectKey?: string }>;
+export declare function timelineJoinLinks<L extends { kind: string; among: string; from: string; to: string; at: number }>(
+  links: readonly L[],
+  view: { since: number; until: number },
+  widthPx: number,
+): Array<TimelineLinkGroup<L>>;
+export type TimelineScopeLike = { kind: "cr"; cr: string } | { kind: "wave"; release: string; wave: string } | { kind: "release"; release: string };
+export declare function timelineAddressOf(shown: {
+  view: { since: number; until: number } | null;
+  scope: TimelineScopeLike | null;
+  fitted: boolean;
+}): string;
+export declare function timelineAddressRead(
+  search: string,
+  queue: ReadonlyArray<{ cr: string; release: string | null; wave: string }>,
+): { scope: TimelineScopeLike } | { view: { since: number; until: number } } | null;
+export interface TimelinePartyNamed {
+  address: string;
+  project: string;
+}
+export declare function timelineMessageFacts(
+  message: TimelineMessageLike & { inReplyTo?: number; answeredAt?: number },
+  messages: ReadonlyArray<TimelineMessageLike>,
+): {
+  subject: string;
+  from: TimelinePartyNamed;
+  to: TimelinePartyNamed[];
+  cc: TimelinePartyNamed[];
+  at: number;
+  answers: null | { subject: string | null };
+  answeredAt: number | null;
+};
+export declare function timelineLinkFacts<L extends { kind: string; among: string; from: string; to: string; at: number; subject?: string }>(
+  group: TimelineLinkGroup<L>,
+): {
+  kind: string;
+  from: string;
+  to: string;
+  toCount: number;
+  fromCount: number;
+  first: number;
+  last: number;
+  items: Array<{ at: number; from: string; to: string; subject: string | null }>;
+};
+export declare function timelineHandoffFacts(
+  link: TimelineLink,
+  sessions: ReadonlyArray<{ id: string; agentId: string; role: string; startedAt: number; endedAt?: number; status: string; cost?: TimelineCostLike }>,
+): Record<string, unknown>;
+export declare function timelineRunFacts(run: {
+  agentId: string;
+  kind: string;
+  outcome: string;
+  tier?: string;
+  total?: number;
+  failed?: number;
+  durationMs?: number;
+  cycleId?: number;
+  cr?: string;
+}): {
+  suite: string;
+  total: number | null;
+  passed: number | null;
+  failed: number | null;
+  lengthMs: number | null;
+  agentId: string;
+  cycleId: number | null;
+  cr: string | null;
+  outcome: string;
+};
+export declare function timelineSessionFacts(
+  session: { id: string; agentId: string; role: string; startedAt: number; endedAt?: number; status: string; model?: string; cost?: TimelineCostLike; cap?: { costUsd?: number } },
+  runs: ReadonlyArray<{ session?: string; outcome: string }>,
+  now: number,
+): Record<string, unknown>;
+export declare const TIMELINE_FLAG_RANK: readonly string[];
+export type TimelineFlagLike = { kind: "event"; type: string; at: number } | { kind: "gate"; outcome: string; at: number };
+export declare function timelineFlagIcon(flag: TimelineFlagLike): string;
+export declare const TIMELINE_CHAR_PX: number;
+export declare const TIMELINE_ICON_PX: number;
+export declare const TIMELINE_ICON_NUMBER_GAP_PX: number;
+export declare const TIMELINE_ICON_CLEAR_PX: number;
+export declare function timelineFlagsNumber(n: number): string;
+export declare function timelineFlagsDrawnPx(n: number): number;
+export declare function timelineJoinFlags<F extends TimelineFlagLike>(
+  flags: readonly F[],
+  view: { since: number; until: number },
+  widthPx: number,
+): Array<{ at: number; last: number; icon: string; flags: F[] }>;

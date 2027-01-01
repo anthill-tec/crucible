@@ -43,6 +43,31 @@ Feature: the Timeline tab holds the busiest release without a long main-thread t
     And I switch the busy timeline's events on, and its spend off and on again, through the page's own protocol
     Then no main-thread task the page ran while the busy release was on show took longer than 250 ms
 
+  Scenario: the orange line dragged a hundred moves over the busy release holds no task over 250 ms
+    Given a project named "Timeline Busy Line Project" is registered
+    And its release holds the busiest release's records
+    And the viewport is 1440x900
+    When I open the workspace with the page's clock at the busy release's day
+    Then the page's main thread has been quiet for 500 ms within 30 seconds
+    When I start watching the page's main-thread tasks
+    And I open the Timeline tab on the busy release through the page's own protocol
+    And I fit the busy timeline to its release through the page's own protocol
+    And I drag the busy timeline's orange line a hundred moves with the mouse through the page's own protocol
+    Then no main-thread task the page ran while the busy release was on show took longer than 250 ms
+
+  Scenario: cards at the busy release, and the keyboard's walk from its top lane to its lowest and back, hold no task over 250 ms
+    Given a project named "Timeline Busy Cards Project" is registered
+    And its release holds the busiest release's records
+    And the viewport is 1440x900
+    When I open the workspace with the page's clock at the busy release's day
+    Then the page's main thread has been quiet for 500 ms within 30 seconds
+    When I start watching the page's main-thread tasks
+    And I open the Timeline tab on the busy release through the page's own protocol
+    And I fit the busy timeline to its release through the page's own protocol
+    And I point at five of the busy timeline's CR shapes in turn with the mouse through the page's own protocol, a card standing at each
+    And I walk the busy timeline's lanes from the top to the lowest and back by keyboard through the page's own protocol, a card standing at each
+    Then no main-thread task the page ran while the busy release was on show took longer than 250 ms
+
   Scenario: a busy release of two months, with many CRs, opens whole, zooms and scrolls with no task over 250 ms
     Given a project named "Timeline Busy Two Months Project" is registered
     And its release holds a busy release of two months with many CRs

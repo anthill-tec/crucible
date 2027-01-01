@@ -67,6 +67,8 @@ import {
 import {
   createOrchestratorEventsTable,
   createSandeshMessagesTables,
+  createSandeshReplyIndex,
+  SANDESH_REPLY_INDEX,
   deleteProjectInteractions,
   eventCountsByCr,
   insertOrchestratorEvent,
@@ -3774,6 +3776,17 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       if (!tableExists(db, "agents")) return true;
       const present = columnsOf(db, "agents");
       return AGENT_OUTCOME_COLUMNS.every(({ column }) => present.has(column));
+    },
+  },
+  {
+    description:
+      "idx_sandesh_messages_store_reply: the timeline's read finds the answers to each message of a stretch, those of its own store that name it (a CREATE INDEX only, no row changes)",
+    apply(db) {
+      // A store with no messages table gains it later, in its CURRENT shape.
+      if (tableExists(db, "sandesh_messages")) createSandeshReplyIndex(db);
+    },
+    satisfiedBy(db) {
+      return !tableExists(db, "sandesh_messages") || indexExists(db, SANDESH_REPLY_INDEX);
     },
   },
 ];

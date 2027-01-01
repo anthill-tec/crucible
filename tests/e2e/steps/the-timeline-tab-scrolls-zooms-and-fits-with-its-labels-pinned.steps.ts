@@ -30,6 +30,7 @@ import {
   defaultRecords,
   stretchAsked,
   stretchOf,
+  type Records,
 } from "../../helpers/timeline-tab-records.ts";
 
 const RELEASE = "0.7.0";
@@ -63,11 +64,27 @@ function scopeKey(url: URL): string {
   return wave !== null ? `release:${release}/wave:${wave}` : `release:${release}`;
 }
 
+/** The records' CRs under the names the queue files them by, as a real board gives them: CR-C as the CR in progress, CR-B as the earlier one. */
+const QUEUE_NAME: Record<string, string> = { "CR-C": IN_PROGRESS, "CR-B": EARLIER };
+function underQueueNames(records: Records): Records {
+  const named = <T extends { cr?: string }>(list: T[]): T[] =>
+    list.map((r) => (r.cr !== undefined && QUEUE_NAME[r.cr] !== undefined ? { ...r, cr: QUEUE_NAME[r.cr] } : r));
+  return {
+    ...records,
+    sessions: named(records.sessions),
+    runs: named(records.runs),
+    cycles: named(records.cycles),
+    merges: named(records.merges),
+    events: named(records.events),
+    ...(records.gates !== undefined ? { gates: named(records.gates) } : {}),
+  };
+}
+
 /** Answer the timeline's reads from the records, and log each stretch read. */
 async function answerTimeline(page: Page, world: Record<string, unknown>): Promise<void> {
   const reads: Stretch[] = [];
   world.timelineReads = reads;
-  const records = defaultRecords();
+  const records = underQueueNames(defaultRecords());
   await page.route(/\/api\/v2\/projects\/[^/]+\/timeline(\/extent)?(\?.*)?$/, async (route: Route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/extent")) {

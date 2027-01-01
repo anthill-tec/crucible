@@ -1,6 +1,6 @@
 # CR-CRU-338 — the timeline shows who handed work to whom, and opens each moment
 
-**Status:** APPROVED 2026-12-31 (user, at its gap analysis) · FILED 2026-12-28 · split from CR-CRU-329 (user, 2026-12-28)
+**Status:** COMPLETED 2027-01-01 · 11 of 11 criteria met; the first review's three faults, four that the real records showed, and the second review's three mended in the fix cycle. Left as they are: a start's arrow lies over part of the report before it, for the mouse; an address in the future opens an empty chart; an agent's id and an event's words aren't isolated from the page's own; one turn of the wheel lost on a very busy machine, perhaps mended with the cards · approved 2026-12-31 (user, at its gap analysis) · FILED 2026-12-28 · split from CR-CRU-329 (user, 2026-12-28)
 **Type:** feature
 **Depends on:** CR-CRU-329
 **Release:** 1.1.0, wave 13
@@ -26,7 +26,7 @@ the messages with other projects to be what is most worth looking at.
 - **Every link is an arrow that points at who received it.** Its colour and line say its kind: an agent started, solid; its report back to whoever
   started it, dashed; a message, dotted. A key names the kinds on show.
   - **One arrow for each party at the other end from this project,** so a message to two projects is two arrows. A message this project only had in copy is drawn too, and its card says so. Nothing is drawn between two other projects.
-  - **Arrows too close to tell apart,** between the same two lanes, of the same kind and direction, are one arrow with their number on it (user, 2026-12-31). Its card lists what they are, and a click zooms in until they part.
+  - **Arrows too close to tell apart,** between the same two lanes and of the same kind, are one arrow with their number on it (user, 2026-12-31). Where some went out and some came back, it has a head at each end, each with its own number (user, 2027-01-01, storyboard F45 *links as built*, B). Its card lists what they are, and a click zooms in until they part.
   - **A start is drawn only where a session names who started it,** and a report back only where the session ended with one. A dispatcher that reported no session of its own has its lane, its spend unknown.
 - **Other projects.** Each orchestrator of another project that wrote or was written to has a lane, named by its address. A message is an arrow to it, and
   its answer an arrow back. There may be several, each on its own lane.
@@ -47,6 +47,10 @@ the messages with other projects to be what is most worth looking at.
 - **A card under the cursor,** and under the keyboard's focus, on a message (its subject, who it went to, when, when it was answered), a run, an event, a
   session and a link (what it was, whose, when, how it ended). It never claims a message's text, which the board isn't given. Under the pointer the card shows and the line's label gives way.
   The timeline's read gives with each message the one it answers and when it was first answered, whether or not that lies in the stretch.
+- **Events are icons on one line** (the user, 2027-01-01, from the live page, where the rulings' words stood some 40 lines high). Above an orchestrator's lane its rulings, gates and other events stand on a single line, each as an icon alone, with no words beside it. **Each kind has its own icon** (the user, 2027-01-01, storyboard F45 *links as built*): gate failed, question asked, ruling, decision, gate passed, note, and one for any other word, since a type is the reporter's own; its shape tells it
+  without its colour, and the key names those on show. Those too close to tell apart are one icon with their number, the first among them in that order. A click on an icon, or Enter, opens its card with the words whole, and it stays until Escape, a click elsewhere or another icon; the pointer and the focus show the same card for as long as they are there. This replaces the words beside the
+  flags in F45's picture.
+- **Every card looks as the orange line's label does** (the user, 2027-01-01): dark ground, a thin orange border, the first line orange, the rest dim.
 - **A click on a run** opens it in Runs with its cycle, and one on a cycle's name opens it in Workflow. *← timeline*, and the browser's Back, return to
   the same time, zoom, switches and open groups. A click on a message of a project this board holds offers that project's Timeline.
   Such an address holds the stretch on show, so it opens at the same time there, with no scope lit, and can be kept or sent on.
@@ -67,7 +71,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other;
 - **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length;
 - **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. No read and no page holds a message's text;
-- **AC10:** far out, a CR without sessions is drawn by its extent like its neighbours, no lane stands for nothing, the open release list leaves the summary as it was, and no state's mark covers a word at any zoom.
+- **AC10:** far out, a CR without sessions is drawn by its extent like its neighbours, no lane stands for nothing, the open release list leaves the summary as it was, and no state's mark covers a word at any zoom;
+- **AC11:** with events on, at every zoom and however many there are, each orchestrator's lane is one line of icons higher than with them off and no more; no event is lost from the count; and a click or Enter on an icon gives each event's kind and words whole.
 
 ## Non-goals
 

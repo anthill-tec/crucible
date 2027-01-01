@@ -86,8 +86,15 @@ export interface TimelineRecords {
   merges: TimelineMerge[];
   events: OrchestratorEvent[];
   gates?: TimelineGate[];
-  messages: SandeshMessage[];
+  messages: TimelineMessage[];
 }
+
+/**
+ * A message of the stretch, with when the first message of its own store that
+ * answers it was sent (`answeredAt`, ms), wherever that answer lies in time;
+ * absent when no answer is on record.
+ */
+export type TimelineMessage = SandeshMessage & { answeredAt?: number };
 
 /**
  * Where the project's records reach: the time of the first the board holds,
@@ -202,6 +209,8 @@ export interface TimelineRead {
     store: string;
     id: number;
     at: number;
+    inReplyTo?: number;
+    answeredAt?: number;
     kind?: string;
     subject: string;
     from: MessageParty;
@@ -447,6 +456,8 @@ export function timelineRead(input: {
       store: message.store,
       id: message.id,
       at,
+      ...(message.inReplyTo !== undefined ? { inReplyTo: message.inReplyTo } : {}),
+      ...(message.answeredAt !== undefined ? { answeredAt: message.answeredAt } : {}),
       ...(message.kind !== undefined ? { kind: message.kind } : {}),
       subject: message.subject,
       from: message.from,
