@@ -9479,9 +9479,34 @@
           tlCard.onCard = false;
           tlCardLeaveSoon();
         });
+        tlCard.el.addEventListener("wheel", tlCardWheel, { passive: false });
         pane.append(tlCard.el);
       }
       return tlCard.el;
+    };
+    // The wheel over a card does what it does over the chart, a card that
+    // isn't pinned going with the view it moves; a plain turn over a list of
+    // the card's own that can still scroll that way scrolls the list.
+    const tlScrollsThatWay = (el, sideways, by) => {
+      const style = getComputedStyle(el);
+      const overflow = sideways ? style.overflowX : style.overflowY;
+      if (overflow !== "auto" && overflow !== "scroll") return false;
+      const at = sideways ? el.scrollLeft : el.scrollTop;
+      const most = sideways ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+      return most > 1 && (by < 0 ? at > 0 : at < most - 1);
+    };
+    const tlCardWheel = (e) => {
+      const viewEl = tlViewEl();
+      if (viewEl === null) return;
+      if (!e.ctrlKey) {
+        const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        const by = sideways ? e.deltaX : e.deltaY;
+        for (let n = e.target; n instanceof Element && tlCard.el.contains(n); n = n.parentElement) {
+          if (tlScrollsThatWay(n, sideways, by)) return;
+        }
+      }
+      tlWheelOn(viewEl, e);
+      if (!tlCard.pinned) tlCardHide();
     };
     // The chart's room for a card: from the foot of the switches' row (the
     // key with it) to the top of the axis, across the pane; never over the
@@ -10706,8 +10731,9 @@
 
     // The wheel over the chart: turned down, later; up, earlier; sideways as
     // it goes. With Ctrl it zooms about the cursor: away from you, in.
-    const tlOnWheel = (e) => {
-      const box = e.currentTarget.getBoundingClientRect();
+    const tlOnWheel = (e) => tlWheelOn(e.currentTarget, e);
+    const tlWheelOn = (viewEl, e) => {
+      const box = viewEl.getBoundingClientRect();
       const v = tlView.val;
       if (!(box.width > 0) || v === null) return;
       e.preventDefault();
