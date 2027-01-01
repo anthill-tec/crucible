@@ -435,3 +435,77 @@ Step(
     }
   },
 );
+
+// ── text from outside keeps the board's words in their order ─────────────────
+
+/** An address known only through Sandesh that ends in a right-to-left override, and the message it sends at 100m. */
+const RTL_ADDRESS = "Mainline - Eps\u202E";
+const RTL_PROJECT = "Epsilon";
+const RTL_MESSAGE = 601;
+
+Step("its release holds the CR whose work moved between lanes, with a message from an address that ends in a right-to-left override", async ({ page, request, world }) => {
+  const key = world.projectKey as string;
+  const p = partiesOf(key);
+  const rtl = { address: RTL_ADDRESS, project: RTL_PROJECT, external: true };
+  const messages = [...linkScene(key), linkMessage(RTL_MESSAGE, 100 * MINUTE, rtl, [p.us("to")], "a plain subject")];
+  await answerOnQueue(page, request, world, linkRecords(key, messages), defaultExtents()["cr:CR-C"]!);
+});
+
+/**
+ * The card's line that says who sent the message, each of its characters where
+ * the browser drew it, in the order they are written, the isolates and other
+ * direction marks left out. Self-contained: it runs in the page.
+ */
+function readFromLine(): { text: string; lefts: number[] } | null {
+  const card = document.querySelector('[data-testid="timeline-card"]:not([hidden])');
+  if (card === null) return null;
+  const marks = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+  const lines = Array.from(card.querySelectorAll("*")).filter((el) => (el.textContent ?? "").replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "").startsWith("from "));
+  const line = lines.at(-1);
+  if (line === undefined) return null;
+  let text = "";
+  const lefts: number[] = [];
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const data = node.textContent ?? "";
+    for (let i = 0; i < data.length; i++) {
+      if (marks.test(data[i]!)) continue;
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const r = Array.from(range.getClientRects()).find((x) => x.width > 0);
+      text += data[i]!;
+      lefts.push(r === undefined ? NaN : r.left);
+    }
+  }
+  return { text, lefts };
+}
+
+Step("the card of that message's arrow keeps the board's own words in their order: from, the address, then its project in brackets", async ({ page }) => {
+  const card = page.locator('[data-testid="timeline-card"]:not([hidden])');
+  await page.mouse.move(2, 2);
+  await expect(card).toHaveCount(0);
+  await page.locator(`[data-testid="timeline-link"][data-message="sandesh-store:${String(RTL_MESSAGE)}"]`).hover();
+  await expect(card).toHaveCount(1);
+  const read = await page.evaluate(readFromLine);
+  expect(read, "the card says who sent it").not.toBeNull();
+  const want = `from ${RTL_ADDRESS.replace("\u202E", "")} (${RTL_PROJECT})`;
+  expect(read!.text, "the line's words, whole").toBe(want);
+  const at = (i: number) => read!.lefts[i]!;
+  const open = want.lastIndexOf("(");
+  const close = want.lastIndexOf(")");
+  const order: Array<[string, number]> = [
+    ["f of from", 0],
+    ["m of from", 3],
+    ["the address's M", 5],
+    ["the bracket that opens", open],
+    ["the project's E", open + 1],
+    ["the project's n", close - 1],
+    ["the bracket that closes", close],
+  ];
+  for (let k = 1; k < order.length; k++) {
+    const [was, i] = order[k - 1]!;
+    const [is, j] = order[k]!;
+    expect.soft(at(j), `${is} stands right of ${was}, as it is written`).toBeGreaterThan(at(i));
+  }
+});

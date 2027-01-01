@@ -11,7 +11,11 @@ Feature: the Timeline tab makes room for its words
   a lane (not started, idle, done, a run's words, a spend point's), at every
   zoom. A merge's
   name that would leave the view at its left stands to the right of its line,
-  and at its right to the left. An event is an icon that draws no words: it
+  and at its right to the left. A cycle's or a merge's name near the view's
+  right edge stands back from it, whole, as a CR's name does, and takes the
+  next line where it would lie over another. With events on, the orange
+  line's label stands below the top lane's line of icons, never over it. An
+  event is an icon that draws no words: it
   stands above its orchestrator's spend, whole inside the view over its own
   time, and its card says its words whole.
 
@@ -129,3 +133,25 @@ Feature: the Timeline tab makes room for its words
       | width |
       | 1280  |
       | 1440  |
+
+  Scenario Outline: at <width> wide, the names of cycles and a merge near the view's right edge stand back from it, whole, each on a line of its own where they would meet
+    Given a project named "Timeline Right Names <width> Project" is registered
+    And its release holds the CRs whose work the timeline draws, with two cycles and a merge near the right edge of the CR in progress's fit
+    And the viewport is <width>x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    Then the names of cycles 1390 and 1391 and of CR-D's merge stand whole inside the view, back from its right edge, none over another
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1440  |
+
+  Scenario: with events on, the orange line's label stands below the top lane's line of icons, never over it
+    Given a project named "Timeline Label Icons Project" is registered
+    And its release holds the CRs whose work the timeline draws
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I turn the Timeline's events on
+    Then the orange line's label, come with the pointer over the chart, stands below the top lane's line of icons, over none of them

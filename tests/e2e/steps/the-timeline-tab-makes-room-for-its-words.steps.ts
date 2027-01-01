@@ -515,3 +515,80 @@ Step("the event of the longest words draws none beside its icon, and its card sa
   expect(words.box, "an icon draws no words").toBeNull();
   expect(await cardUnder(page, selector), "its card says its words whole").toContain(LONG_TEXT);
 });
+
+// ── names near the view's right edge ────────────────────────────────────────────
+
+/**
+ * Two cycles and a merge a few minutes inside the fit's right edge (the fit to
+ * CR-C runs to T + 181 min): cycle 1390 at T + 172, whose name is longer than
+ * its room to the edge; cycle 1391 at T + 177, close after it; CR-D merged at
+ * T + 179, named left of its line, over where the cycles' names would stand.
+ */
+const RIGHT_CYCLES = [1390, 1391] as const;
+function rightEdgeRecords(): Records {
+  const r = defaultRecords();
+  r.cycles.push(
+    { cycleId: 1390, planId: 139, cr: "CR-C", kind: "red-green", label: "late C", startedAt: T + 172 * MINUTE, endedAt: T + 175 * MINUTE },
+    { cycleId: 1391, planId: 139, cr: "CR-C", kind: "verify", label: "late C checked", startedAt: T + 177 * MINUTE, endedAt: T + 180 * MINUTE },
+  );
+  r.cycles.sort((a, b) => a.startedAt - b.startedAt);
+  r.merges.push({ cr: "CR-D", planId: 140, commit: "d4d4d4d", at: T + 179 * MINUTE });
+  r.merges.sort((a, b) => a.at - b.at);
+  return r;
+}
+
+Step(
+  "its release holds the CRs whose work the timeline draws, with two cycles and a merge near the right edge of the CR in progress's fit",
+  async ({ page, request, world }) => {
+    await answerOnQueue(page, request, world, rightEdgeRecords());
+  },
+);
+
+Step("the names of cycles 1390 and 1391 and of CR-D's merge stand whole inside the view, back from its right edge, none over another", async ({ page }) => {
+  for (const id of RIGHT_CYCLES) await expect(page.locator(`[data-testid="timeline-cycle"][data-cycle-id="${String(id)}"]`), `cycle ${String(id)} is drawn`).toHaveCount(1);
+  const v = await viewOf(page);
+  expect(v.right - xOf(v, T + 172 * MINUTE), "cycle 1390 begins closer to the right edge than its name is long").toBeLessThan("1390 red-green".length * 6);
+  const cycles = await page.evaluate(textBoxes, { testid: "timeline-cycle", attr: "data-cycle-id" });
+  const merges = await page.evaluate(textBoxes, { testid: "timeline-merge", attr: "data-cr" });
+  const named: Array<{ what: string; box: Box }> = [];
+  for (const id of RIGHT_CYCLES) {
+    const box = cycles.find((c) => c.id === String(id))?.box ?? null;
+    expect(box, `cycle ${String(id)} is named, not left out`).not.toBeNull();
+    named.push({ what: `cycle ${String(id)}`, box: box! });
+  }
+  const merge = merges.find((m) => m.id === "CR-D")?.box ?? null;
+  expect(merge, "CR-D's merge is named").not.toBeNull();
+  named.push({ what: "CR-D's merge", box: merge! });
+  for (const n of named) {
+    expect.soft(n.box.left, `${n.what}'s name is whole inside the view`).toBeGreaterThanOrEqual(v.x - 1);
+    expect.soft(n.box.right, `${n.what}'s name stands back from the view's right edge, whole`).toBeLessThanOrEqual(v.right + 1);
+  }
+  for (let i = 0; i < named.length; i++)
+    for (let j = i + 1; j < named.length; j++)
+      expect.soft(overlap(named[i]!.box, named[j]!.box), `${named[i]!.what}'s name lies over ${named[j]!.what}'s: it takes the next line`).toBe(false);
+});
+
+// ── the line's label beside the events' icons ─────────────────────────────────────
+
+Step("the orange line's label, come with the pointer over the chart, stands below the top lane's line of icons, over none of them", async ({ page }) => {
+  await expect(page.getByTestId("timeline-gate").first(), "the events' icons are drawn").toBeVisible();
+  const v = await viewOf(page);
+  const box = (await page.getByTestId("timeline-view").boundingBox())!;
+  await page.mouse.move(Math.round(v.x + v.width * 0.5), Math.round(box.y + Math.min(box.height / 2, 160)));
+  const label = page.getByTestId("timeline-line-label");
+  await expect(label, "the pointer over the chart brings the label").toBeVisible();
+  const l = (await label.boundingBox())!;
+  const top = await page.evaluate(() => {
+    const lane = document.querySelector('[data-testid="timeline-lane"]');
+    if (lane === null) return [] as Array<{ left: number; right: number; top: number; bottom: number }>;
+    return Array.from(lane.querySelectorAll('[data-testid="timeline-event"], [data-testid="timeline-gate"], [data-testid="timeline-flags"]')).map((el) => {
+      const b = el.getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+    });
+  });
+  expect(top.length, "the top lane has its line of icons").toBeGreaterThan(0);
+  const lowest = Math.max(...top.map((i) => i.bottom));
+  expect(l.y, "the label stands below the top lane's line of icons").toBeGreaterThanOrEqual(lowest - 0.5);
+  const labelBox: Box = { left: l.x, right: l.x + l.width, top: l.y, bottom: l.y + l.height };
+  for (const i of top) expect.soft(overlap(labelBox, i), `the label lies over an icon at ${JSON.stringify(i)}`).toBe(false);
+});

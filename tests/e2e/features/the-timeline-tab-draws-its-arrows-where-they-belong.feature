@@ -13,7 +13,9 @@ Feature: the Timeline tab draws its arrows where they belong
   lanes stand within 14 px of each other in either direction, and their
   numbers with the lone arrows add up to 105. An open scope list
   hangs from its own chip, its left edge at the chip's, or as near as keeps
-  it whole within the window.
+  it whole within the window. An address from outside that ends in a
+  right-to-left override turns none of the board's own words around it in
+  its arrow's card: they stand in the order they are written.
 
   The arrows hold with this machine's mono font and with DejaVu Sans Mono,
   CI's, drawn a little smaller, in its place.
@@ -60,3 +62,11 @@ Feature: the Timeline tab draws its arrows where they belong
     When I open the Timeline's address for that project two days after its records' day
     And I fit the timeline to the release
     Then at 1280 and 1920 wide, the release's, the wave's and the CR's list each hangs from its own chip, its left edge at the chip's or as near as keeps it whole
+
+  Scenario: an address that ends in a right-to-left override turns none of the board's words in its arrow's card
+    Given a project named "Timeline Isolated Address Project" is registered
+    And its release holds the CR whose work moved between lanes, with a message from an address that ends in a right-to-left override
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    Then the card of that message's arrow keeps the board's own words in their order: from, the address, then its project in brackets
