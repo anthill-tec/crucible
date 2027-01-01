@@ -13,6 +13,16 @@ Feature: the Timeline tab's card stands whole beside its mark, and the way back 
   put at the view's very right end, stands whole, none of it under the lanes'
   scroll bar, and so at its left end.
 
+  A card stays within the chart, between the switches' row and the axis:
+  never over the scope bar, the switches, the key, the axis, the line's row
+  or the slider. It stands below its mark where there is room there, else
+  above, else beside; for an icon or a mark of the top lane that is below.
+  It is at most as high as that room, and scrolls within itself beyond it.
+  The pointer still reaches the card from its mark.
+
+  Events join by what they draw: no icon or number touches another, at the
+  release's fit of ten days with 90 rulings and 23 gates, and two zooms in.
+
   It holds with this machine's mono font and with DejaVu Sans Mono, CI's,
   drawn a little smaller, in its place.
 
@@ -33,6 +43,40 @@ Feature: the Timeline tab's card stands whole beside its mark, and the way back 
     And each card has the look of the orange line's label
     And the orange line's handle put at the view's right end stands whole, none of it under the lanes' scroll bar, and so at its left end
     And a click on a run opens Runs, and ← timeline brings the chart back to the very pixel
+
+    Examples:
+      | run | font                |
+      | 1   | this machine's font |
+      | 2   | DejaVu Sans Mono    |
+
+  Scenario Outline: with <font>, a card stays within the chart, below its mark where there is room, else above, and scrolls within itself beyond its room
+    Given a project named "Timeline Cards Room <run> Project" is registered
+    And the page draws its mono font with "<font>"
+    And its release holds the CR whose work moved between lanes, runs at its ends, an event alone and forty events at one moment
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I turn the Timeline's events on
+    And I fit the timeline to the CR in progress
+    Then the card of the event alone on the top lane stands below its icon, within the chart
+    And the pointer moved from that icon down onto its card keeps the card
+    And the card of the forty events stands below their icon within the chart, no higher than the room below it, and scrolls within itself to the fortieth
+    And the card of the lowest mark on the lowest lane in sight stands below it where there is room, else above it, within the chart
+    And the cards of the runs at the chart's left and right ends stand within the chart, off their marks
+
+    Examples:
+      | run | font                |
+      | 1   | this machine's font |
+      | 2   | DejaVu Sans Mono    |
+
+  Scenario Outline: with <font>, at ten days of 90 rulings and 23 gates no event's icon or number touches another's, at the release's fit and two zooms in
+    Given a project named "Timeline Cards Icons <run> Project" is registered
+    And the page draws its mono font with "<font>"
+    And its release holds ten days of 90 rulings and 23 gates on the orchestrator's lane
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I turn the Timeline's events on
+    And I fit the timeline to the release
+    Then no event's icon or number touches another's, at the release's fit and two zooms in
 
     Examples:
       | run | font                |

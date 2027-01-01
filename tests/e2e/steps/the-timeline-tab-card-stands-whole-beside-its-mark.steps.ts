@@ -21,10 +21,10 @@
 //   timeline-line-handle   the line's handle: the keys put it (End, Home);
 //   timeline-run, timeline-link (timeline-link-head), timeline-lane,
 //   timeline-lane-label, timeline-cr-work; timeline-back on Runs.
-import { expect, type Page } from "@playwright/test";
-import { Step } from "./world.ts";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { Step, type World } from "./world.ts";
 import { answerTimeline, fileQueue, inThePage, protocolSession, untilInThePage } from "./timeline-tab-page.ts";
-import { MINUTE, T, defaultExtents, type Records } from "../../helpers/timeline-tab-records.ts";
+import { DAY, HOUR, MINUTE, ORCH, ORCH_LANE, T, defaultExtents, defaultRecords, type EventRec, type GateRec, type Records } from "../../helpers/timeline-tab-records.ts";
 import { linkMessage, linkRecords, linkScene, partiesOf } from "../../helpers/timeline-links-records.ts";
 
 const RELEASE = "0.7.0";
@@ -57,6 +57,30 @@ function longSubject(): string {
 }
 
 Step("its release holds the CR whose work moved between lanes, runs at its ends and a message of a thousand characters", async ({ page, request, world }) => {
+  await cardScene(page, request, world, []);
+});
+
+/** The event alone on the orchestrator's lane, and the moment of the forty. */
+const ALONE_ID = 8_000;
+const FORTY_AT = T + 80 * MINUTE;
+
+Step("its release holds the CR whose work moved between lanes, runs at its ends, an event alone and forty events at one moment", async ({ page, request, world }) => {
+  const events: EventRec[] = [
+    { id: ALONE_ID, type: "ruling", reporter: ORCH, lane: ORCH_LANE, at: T + 30 * MINUTE, cr: IN_PROGRESS, text: "the cap holds for FIX" },
+    ...Array.from({ length: 40 }, (_, i): EventRec => ({
+      id: ALONE_ID + 100 + i,
+      type: i % 3 === 0 ? "note" : "ruling",
+      reporter: ORCH,
+      lane: ORCH_LANE,
+      at: FORTY_AT,
+      cr: IN_PROGRESS,
+      text: `the ${String(i + 1)}th of forty at one moment`,
+    })),
+  ];
+  await cardScene(page, request, world, events);
+});
+
+async function cardScene(page: Page, request: APIRequestContext, world: World, events: EventRec[]): Promise<void> {
   const key = world.projectKey as string;
   const p = partiesOf(key);
   const messages = [...linkScene(key), linkMessage(LONG_ID, 75 * MINUTE, p.genesis(), [p.us("to")], longSubject())];
@@ -70,6 +94,7 @@ Step("its release holds the CR whose work moved between lanes, runs at its ends 
     ...records,
     sessions: records.sessions.map((s) => (s.cr === "CR-C" ? { ...s, cr: IN_PROGRESS } : s)),
     runs: records.runs.map((r) => (r.cr === "CR-C" ? { ...r, cr: IN_PROGRESS } : r)),
+    events,
   };
   const extents = defaultExtents();
   const inProgress = extents["cr:CR-C"]!;
@@ -83,7 +108,7 @@ Step("its release holds the CR whose work moved between lanes, runs at its ends 
     [EARLIER, "the earlier work"],
     [IN_PROGRESS, "the work in progress"],
   ]);
-});
+}
 
 /** Each element of `selector`, with its box, its id and the lane it stands on. */
 async function boxes(page: Page, selector: string): Promise<Array<{ id: string; lane: string; box: Rect }>> {
@@ -350,4 +375,270 @@ Step("I walk the busy timeline's lanes from the top to the lowest and back by ke
   expect(new Set(seen).size, "the walk reaches every lane below the top").toBe(lanes - 1);
   for (let i = 0; i < lanes - 1; i++) await key("ArrowUp");
   expect(await inThePage(page, laneOf), "and back to the top").toBe(top);
+});
+
+// ── a card stays within the chart ──────────────────────────────────────────────────────────────
+//
+// The chart's room for a card: from the foot of the switches' row (which
+// holds the key) down to the top of the axis, across the Timeline's pane.
+// Above it stand the scope bar, the switches and the key; below it the axis,
+// the line's row and the slider.
+
+interface Room {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+async function chartRoom(page: Page): Promise<Room> {
+  const room = await page.evaluate(() => {
+    const bar = document.querySelector(".app-tl-bar-key")?.getBoundingClientRect();
+    const axis = document.querySelector(".app-tl-axis")?.getBoundingClientRect();
+    const pane = document.querySelector('[data-testid="timeline-pane"]')?.getBoundingClientRect();
+    return bar === undefined || axis === undefined || pane === undefined ? null : { top: bar.bottom, bottom: axis.top, left: pane.left, right: pane.right };
+  });
+  expect(room, "the switches' row, the axis and the pane are drawn").not.toBeNull();
+  return room!;
+}
+
+const show = (r: Rect): string => `x ${r.x.toFixed(1)}–${r.right.toFixed(1)}, y ${r.y.toFixed(1)}–${r.bottom.toFixed(1)}`;
+
+function expectWithinTheChart(card: Rect, room: Room, what: string): void {
+  expect.soft(card.y, `${what}: the card (${show(card)}) stands below the switches' row and the key, which end at ${room.top.toFixed(1)}`).toBeGreaterThanOrEqual(room.top - STILL);
+  expect.soft(card.bottom, `${what}: the card (${show(card)}) stands above the axis, at ${room.bottom.toFixed(1)}`).toBeLessThanOrEqual(room.bottom + STILL);
+  expect.soft(card.x, `${what}: the card (${show(card)}) stands within the pane from ${room.left.toFixed(1)}`).toBeGreaterThanOrEqual(room.left - STILL);
+  expect.soft(card.right, `${what}: the card (${show(card)}) stands within the pane to ${room.right.toFixed(1)}`).toBeLessThanOrEqual(room.right + STILL);
+}
+
+async function boxOf(page: Page, selector: string): Promise<Rect | null> {
+  return page.evaluate((sel) => {
+    const b = document.querySelector(sel)?.getBoundingClientRect();
+    return b === undefined ? null : { x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom };
+  }, selector);
+}
+
+const ALONE = `[data-testid="timeline-event"][data-event-id="${String(ALONE_ID)}"]`;
+const FORTY = '[data-testid="timeline-flags"][data-count="40"]';
+
+Step("the card of the event alone on the top lane stands below its icon, within the chart", async ({ page }) => {
+  await settled(page);
+  const lanes = await page.evaluate((sel) => {
+    const first = document.querySelector('[data-testid="timeline-lane"]')?.getAttribute("data-lane") ?? null;
+    const own = document.querySelector(sel)?.closest("[data-lane]")?.getAttribute("data-lane") ?? null;
+    return { first, own };
+  }, ALONE);
+  expect(lanes.own, "the event alone stands on the top lane").toBe(lanes.first);
+  const icon = await boxOf(page, ALONE);
+  expect(icon, "the event alone is drawn").not.toBeNull();
+  await pointAt(page, icon!);
+  const card = await theCard(page);
+  expect(card, "its card stands").not.toBeNull();
+  expect.soft(card!.y, `the card (${show(card!)}) stands below the icon (${show(icon!)})`).toBeGreaterThanOrEqual(icon!.bottom - STILL);
+  expectWithinTheChart(card!, await chartRoom(page), "the event alone");
+  expect.soft(crosses(card!, icon!), "the card stands off its icon").toBe(false);
+});
+
+Step("the pointer moved from that icon down onto its card keeps the card", async ({ page }) => {
+  const card = await theCard(page);
+  expect(card, "the event alone's card stands").not.toBeNull();
+  const head = await page.evaluate(() => document.querySelector('[data-testid="timeline-card"]:not([hidden]) [data-testid="timeline-card-head"]')?.textContent ?? "");
+  const icon = (await boxOf(page, ALONE))!;
+  await page.mouse.move(Math.round(icon.x + icon.width / 2), Math.round(card!.y + Math.min(12, card!.height / 2)), { steps: 10 });
+  await page.waitForTimeout(500);
+  expect(await theCard(page), "the card stays under the pointer").not.toBeNull();
+  const still = await page.evaluate(() => document.querySelector('[data-testid="timeline-card"]:not([hidden]) [data-testid="timeline-card-head"]')?.textContent ?? "");
+  expect(still, "and it is the icon's own card").toBe(head);
+  await noCard(page);
+});
+
+Step("the card of the forty events stands below their icon within the chart, no higher than the room below it, and scrolls within itself to the fortieth", async ({ page }) => {
+  const icon = await boxOf(page, FORTY);
+  expect(icon, "the forty are one icon").not.toBeNull();
+  await pointAt(page, icon!);
+  const card = await theCard(page);
+  expect(card, "its card stands").not.toBeNull();
+  const room = await chartRoom(page);
+  expect.soft(card!.y, `the card (${show(card!)}) stands below the icon (${show(icon!)})`).toBeGreaterThanOrEqual(icon!.bottom - STILL);
+  expect.soft(card!.height, `the card is no higher than the room below the icon, ${(room.bottom - icon!.bottom).toFixed(1)} px`).toBeLessThanOrEqual(room.bottom - icon!.bottom + STILL);
+  expectWithinTheChart(card!, room, "the forty");
+  const scrolled = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid="timeline-card"]:not([hidden])');
+    if (c === null) return null;
+    const items = c.querySelectorAll('[data-testid="timeline-card-item"]');
+    const scroller = [c, ...Array.from(c.querySelectorAll("*"))].find((el) => {
+      const o = getComputedStyle(el).overflowY;
+      return (o === "auto" || o === "scroll") && el.scrollHeight > el.clientHeight + 1;
+    });
+    if (scroller === undefined) return { items: items.length, scrolls: false, last: null, card: null };
+    scroller.scrollTop = scroller.scrollHeight;
+    const last = items[items.length - 1]?.getBoundingClientRect();
+    const cb = c.getBoundingClientRect();
+    return {
+      items: items.length,
+      scrolls: true,
+      last: last === undefined ? null : { top: last.top, bottom: last.bottom },
+      card: { top: cb.top, bottom: cb.bottom },
+    };
+  });
+  expect(scrolled, "the card stands").not.toBeNull();
+  expect(scrolled!.items, "the card lists the forty").toBe(40);
+  expect(scrolled!.scrolls, "the card scrolls within itself").toBe(true);
+  expect(scrolled!.last, "the fortieth is drawn").not.toBeNull();
+  expect(scrolled!.last!.bottom, "scrolled to its end, the fortieth stands within the card").toBeLessThanOrEqual(scrolled!.card!.bottom + STILL);
+  expect(scrolled!.last!.top, "scrolled to its end, the fortieth stands within the card").toBeGreaterThanOrEqual(scrolled!.card!.top - STILL);
+  await noCard(page);
+});
+
+Step("the card of the lowest mark on the lowest lane in sight stands below it where there is room, else above it, within the chart", async ({ page }) => {
+  await settled(page);
+  const room = await chartRoom(page);
+  const sight = await boxOf(page, ".app-tl-room");
+  expect(sight, "the lanes' room is drawn").not.toBeNull();
+  const marks = (await boxes(page, '[data-testid="timeline-run"], [data-testid="timeline-link-head"]')).filter(
+    (m) => m.box.width > 0 && m.box.y >= sight!.y && m.box.bottom <= Math.min(sight!.bottom, room.bottom),
+  );
+  expect(marks.length, "marks stand in sight").toBeGreaterThan(0);
+  const lowest = marks.reduce((a, b) => (b.box.bottom > a.box.bottom ? b : a));
+  await pointAt(page, lowest.box);
+  const card = await theCard(page);
+  expect(card, `the card of ${lowest.id || "the lowest mark"} on ${lowest.lane} stands`).not.toBeNull();
+  const what = `${lowest.id || "the lowest mark"} on ${lowest.lane} (${show(lowest.box)})`;
+  expectWithinTheChart(card!, room, what);
+  expect.soft(crosses(card!, lowest.box), `${what}: the card stands off its mark`).toBe(false);
+  if (room.bottom - lowest.box.bottom >= card!.height + 2) {
+    expect.soft(card!.y, `${what}: there is room below, so the card (${show(card!)}) stands below`).toBeGreaterThanOrEqual(lowest.box.bottom - STILL);
+  } else if (lowest.box.y - room.top >= card!.height + 2) {
+    expect.soft(card!.bottom, `${what}: no room below, so the card (${show(card!)}) stands above`).toBeLessThanOrEqual(lowest.box.y + STILL);
+  }
+  await noCard(page);
+});
+
+Step("the cards of the runs at the chart's left and right ends stand within the chart, off their marks", async ({ page }) => {
+  const runs = await boxes(page, '[data-testid="timeline-run"]');
+  expect(runs.length, "the runs are drawn").toBeGreaterThanOrEqual(2);
+  const room = await chartRoom(page);
+  for (const run of [runs.reduce((a, b) => (b.box.x < a.box.x ? b : a)), runs.reduce((a, b) => (b.box.right > a.box.right ? b : a))]) {
+    await pointAt(page, run.box);
+    const card = await theCard(page);
+    expect(card, `${run.id}'s card stands`).not.toBeNull();
+    expectWithinTheChart(card!, room, run.id);
+    expect.soft(crosses(card!, run.box), `${run.id}'s card stands off its mark`).toBe(false);
+    if (room.bottom - run.box.bottom >= card!.height + 2) expect.soft(card!.y, `${run.id}: there is room below, so its card (${show(card!)}) stands below`).toBeGreaterThanOrEqual(run.box.bottom - STILL);
+    await noCard(page);
+  }
+});
+
+// ── events join by what they draw ─────────────────────────────────────────────────────────
+
+/** Ten days before the records' day, the busy day the fifth: 90 rulings and 23 gates, 40 of them within the busy day. */
+const D0 = T - 9 * DAY;
+const BUSY_DAY = T - 4 * DAY;
+
+Step("its release holds ten days of 90 rulings and 23 gates on the orchestrator's lane", async ({ page, request, world }) => {
+  const records = defaultRecords();
+  records.reach = { first: D0 - DAY, wholeSince: {} };
+  records.sessions[0]!.startedAt = D0 - DAY;
+  const events: EventRec[] = [];
+  const gates: GateRec[] = [];
+  let id = 5_000;
+  for (let i = 0; i < 40; i++) {
+    const at = BUSY_DAY + i * 36 * MINUTE;
+    if (i % 4 === 3) gates.push({ id: `g-${String(id++)}`, at, outcome: i % 8 === 7 ? "failed" : "passed", cr: IN_PROGRESS, lane: ORCH_LANE });
+    else events.push({ id: id++, type: "ruling", reporter: ORCH, lane: ORCH_LANE, at, cr: IN_PROGRESS, text: `ruling ${String(i)} on the busy day` });
+  }
+  for (let i = 0; i < 73; i++) {
+    const day = i % 9 < 5 ? i % 9 : (i % 9) + 1;
+    const at = D0 + day * DAY + Math.floor(i / 9) * 2 * HOUR + 30 * MINUTE;
+    if (i < 60) events.push({ id: id++, type: i % 11 === 0 ? "note" : "ruling", reporter: ORCH, lane: ORCH_LANE, at, text: `ruling ${String(i)}` });
+    else gates.push({ id: `g-${String(id++)}`, at, outcome: i % 2 === 0 ? "passed" : "failed", lane: ORCH_LANE });
+  }
+  const named: Records = {
+    ...records,
+    sessions: records.sessions.map((s) => (s.cr === "CR-C" ? { ...s, cr: IN_PROGRESS } : s.cr === "CR-B" ? { ...s, cr: EARLIER } : s)),
+    runs: records.runs.map((r) => (r.cr === "CR-C" ? { ...r, cr: IN_PROGRESS } : r.cr === "CR-B" ? { ...r, cr: EARLIER } : r)),
+    events,
+    gates,
+  };
+  const extents = defaultExtents();
+  const inProgress = extents["cr:CR-C"]!;
+  world.timeline = await answerTimeline(page, named, {
+    [`cr:${IN_PROGRESS}`]: inProgress,
+    [`cr:${EARLIER}`]: extents["cr:CR-B"]!,
+    [`release:${RELEASE}/wave:${WAVE}`]: { first: extents["cr:CR-B"]!.first, last: inProgress.last },
+    [`release:${RELEASE}`]: { first: D0, last: inProgress.last },
+  });
+  await fileQueue(request, world.projectKey as string, RELEASE, WAVE, [
+    [EARLIER, "the earlier work"],
+    [IN_PROGRESS, "the work in progress"],
+  ]);
+});
+
+interface IconPart extends Rect {
+  icon: number;
+  what: string;
+}
+
+/** Each event's icon and number in the view, as the browser draws them: the icon's shape and, for a joined one, its number. */
+async function iconParts(page: Page): Promise<IconPart[]> {
+  return page.evaluate(() => {
+    const view = document.querySelector('[data-testid="timeline-view"]')!.getBoundingClientRect();
+    const out: Array<{ icon: number; what: string; x: number; y: number; width: number; height: number; right: number; bottom: number }> = [];
+    document.querySelectorAll('[data-testid="timeline-event"], [data-testid="timeline-gate"], [data-testid="timeline-flags"]').forEach((el, i) => {
+      const shape = el.querySelector("svg");
+      const number = el.querySelector('[data-testid="timeline-flags-count"]');
+      for (const [part, word] of [
+        [shape, "icon"],
+        [number, "number"],
+      ] as const) {
+        if (part === null) continue;
+        const b = part.getBoundingClientRect();
+        if (b.width === 0 || b.x + b.width / 2 < view.left || b.x + b.width / 2 > view.right) continue;
+        const label = `${el.getAttribute("data-testid") ?? ""} at ${el.getAttribute("data-at") ?? ""}: its ${word}${word === "number" ? ` ${(part.textContent ?? "").trim()}` : ""}`;
+        out.push({ icon: i, what: label, x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom });
+      }
+    });
+    return out;
+  });
+}
+
+/** Two boxes touch when they cross or share an edge. */
+const touches = (a: Rect, b: Rect): boolean => a.x <= b.right && b.x <= a.right && a.y <= b.bottom && b.y <= a.bottom;
+
+async function expectNoIconTouches(page: Page, level: string): Promise<void> {
+  await settled(page);
+  const parts = await iconParts(page);
+  expect(parts.filter((p) => p.what.includes("its icon")).length, `${level}: icons are drawn`).toBeGreaterThan(2);
+  const touching: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i]!;
+      const b = parts[j]!;
+      if (a.icon !== b.icon && touches(a, b)) touching.push(`${a.what} (${show(a)}) touches ${b.what} (${show(b)})`);
+    }
+  }
+  expect.soft(touching, `${level}: no icon or number touches another's`).toEqual([]);
+}
+
+Step("no event's icon or number touches another's, at the release's fit and two zooms in", async ({ page }) => {
+  const fitted = await untilInThePage(page, (first: number) => Number(document.querySelector('[data-testid="timeline-view"]')?.getAttribute("data-since")) <= first, D0, WAIT_MS);
+  expect(fitted, "the view is fitted to the release's ten days").toBe(true);
+  await page.waitForTimeout(400);
+  await expectNoIconTouches(page, "at the release's fit");
+  for (const zoom of [1, 2]) {
+    const before = await page.evaluate(() => Number(document.querySelector('[data-testid="timeline-view"]')?.getAttribute("data-until")) - Number(document.querySelector('[data-testid="timeline-view"]')?.getAttribute("data-since")));
+    await page.getByTestId("timeline-zoom-in").click();
+    const narrowed = await untilInThePage(
+      page,
+      (was: number) => {
+        const v = document.querySelector('[data-testid="timeline-view"]');
+        return Number(v?.getAttribute("data-until")) - Number(v?.getAttribute("data-since")) < was;
+      },
+      before,
+      WAIT_MS,
+    );
+    expect(narrowed, `zoom ${String(zoom)} in narrows the view`).toBe(true);
+    await page.waitForTimeout(400);
+    await expectNoIconTouches(page, `${String(zoom)} zoom${zoom === 1 ? "" : "s"} in`);
+  }
 });
