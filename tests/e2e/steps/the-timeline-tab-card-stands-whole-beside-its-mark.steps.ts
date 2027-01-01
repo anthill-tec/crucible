@@ -717,6 +717,10 @@ Step("a plain turn of the wheel over a run's card moves the view as the same tur
 
 Step("a card pinned by a click stays by its mark when a turn of the wheel over it moves the view", async ({ page }) => {
   await noCard(page);
+  // The turns before left the event alone just off the view's left edge: the
+  // view is fitted again, so the step reads no view an earlier one left.
+  await page.getByTestId("timeline-fit").click();
+  await expect(page.getByTestId("timeline-fit")).toHaveAttribute("aria-pressed", "true");
   await settled(page);
   const icon = await boxOf(page, ALONE);
   expect(icon, "the event alone is drawn").not.toBeNull();
