@@ -8382,6 +8382,8 @@
     // moment to a whole second; else at now.
     const tlLinePut = van.state(null);
     const tlLineHover = van.state(null);
+    // A hand on the line beside the pointer: the focus on its handle or in its row.
+    const tlLineHeld = van.state(false);
     let tlLineDragging = false;
     // The lanes as the chart last drew them, top to bottom.
     let tlLanesDrawn = [];
@@ -10762,8 +10764,16 @@
 
     // The line's label: the time and the spend by then of the scope on show;
     // for a CR, each lane then; for a wave or a release, the CRs at work.
-    const TimelineLineLabel = (view) => {
+    // It comes with a hand on the line (the pointer over the chart, a put
+    // line, the focus on its handle or in its row) and goes with it: at rest
+    // the line stands with its handle alone. Only the label is drawn again,
+    // never a lane. `top` is where it stands from the view's top, below the
+    // top lane's line of icons where it has one.
+    const TL_LINE_LABEL_TOP_PX = 40;
+    const TimelineLineLabel = (view, top = TL_LINE_LABEL_TOP_PX) => {
       void tlRev.val;
+      const hand = tlLineHover.val !== null || tlLinePutAt() !== null || tlLineHeld.val;
+      if (!hand) return span();
       const at = tlLineAt();
       const place = tlLinePlace(view, at);
       const scope = tlScope.val;
@@ -10836,7 +10846,13 @@
       if (rest > 0) bodyParts.push([span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`)]);
       const body = tlLineParted(bodyParts);
       return div(
-        { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px`, hidden: tlCardUp() },
+        {
+          "data-testid": "timeline-line-label",
+          class: "app-tl-orange-label",
+          "data-side": right ? "right" : "left",
+          style: `${side};max-width:${most}px;top:${top}px`,
+          hidden: tlCardUp(),
+        },
         div({ class: "app-tl-orange-head" }, head),
         body.length > 0 ? div({ class: "app-tl-orange-body" }, body) : "",
       );
@@ -10924,6 +10940,8 @@
       const rows = [];
       const draws = [];
       tl.flagMarks = [];
+      // The line's label stands below the top lane's line of icons, where it has one.
+      let lineLabelTop = TL_LINE_LABEL_TOP_PX;
       // A lane stands while something of it is on show, whatever the layers
       // say, or while it has a session in the scope picked; its words alone
       // keep it up never. The unknown agent's keeps its own rule above.
@@ -10992,6 +11010,7 @@
         const baseOf = (row) => lineTop + row * gap;
         const height = lineTop + (laid.count - 1) * gap + (laneWorks.length > 0 ? TL_FAR_GAP_PX - 30 : closeIn ? TL_LINE_FOOT_PX : TL_LINE_FOOT_TICKS_PX);
         const iconTop = Math.max(0, baseOf(0) - spendAbove - 2 - TL_ICON_PX);
+        if (laneTop === 0 && holdsFlags) lineLabelTop = Math.max(lineLabelTop, topPx + iconTop + TL_ICON_PX + 4);
         const rowOf = (sessionId) => (sessionId === undefined ? 0 : (laid.rows.get(sessionId) ?? 0));
         // A link reaches its session's row; with none named, the row of the
         // lane's session at its time, else the first.
@@ -11273,7 +11292,7 @@
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
         // The line's label stays at the top of the lanes in sight as they scroll.
-        div({ class: "app-tl-orange-pin" }, () => TimelineLineLabel(view)),
+        div({ class: "app-tl-orange-pin" }, () => TimelineLineLabel(view, lineLabelTop)),
         div({ class: "app-tl-lanes", style: `margin-top:${topPx}px` }, rows, linksEl),
         overlaysEl,
         TimelineLine(view),
@@ -11630,6 +11649,12 @@
           style: "display:none",
           onpointerdown: tlLineGrab,
           onkeydown: tlLineKey,
+          onfocus: () => {
+            tlLineHeld.val = true;
+          },
+          onblur: () => {
+            tlLineHeld.val = false;
+          },
         },
         span({ class: "app-tl-orange-grip", "aria-hidden": "true" }, span(), span(), span()),
       );
@@ -11730,7 +11755,7 @@
         void tlRev.val;
         tlLinePaint();
       });
-      return div(
+      const rowEl = div(
         {
           "data-testid": "timeline-line-row",
           class: "app-tl-orange-row",
@@ -11740,6 +11765,14 @@
         span({ class: "app-tl-orange-row-word" }, "orange line at"),
         TL_LINE_UNITS.map((unit) => span({ class: "app-tl-orange-group" }, arrow(unit, "back"), boxes[unit], arrow(unit, "on"))),
       );
+      rowEl.addEventListener("focusin", () => {
+        tlLineHeld.val = true;
+      });
+      rowEl.addEventListener("focusout", (e) => {
+        if (e.relatedTarget instanceof Node && rowEl.contains(e.relatedTarget)) return;
+        tlLineHeld.val = false;
+      });
+      return rowEl;
     };
 
     const TimelinePane = () =>
