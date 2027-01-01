@@ -71,7 +71,7 @@ PROJECT_CREATE_COMMAND = ("project-create --project-dir <dir> --name <name> --to
 
 #: A provider plan's window, with the figures only its reader knows.
 QUOTA_LINE = ("quota --provider <provider> --plan <plan> --window <window> --used-percent "
-              "<percent> --resets-at <ms> — a provider plan's window, as read")
+              "<percent> --resets-at <ms> — a provider plan's windows, as reported")
 
 #: For each verb, the lines its answer adds after the verb's own help, in
 #: the order they are offered; the first `MAX_ADDED` the client has are
