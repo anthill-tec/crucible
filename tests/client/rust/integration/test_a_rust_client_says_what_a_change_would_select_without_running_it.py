@@ -447,8 +447,8 @@ class ARustClientRefusesAnUnreadableCrateGraphAsItsScopedGateDoesTest(_ScopeBesi
         answer = answer or {}
         self.assertEqual(
             (answer.get("ok"), drive_result["scope"].returncode,
-             answer.get("error"), answer.get("help")),
-            (False, 1, gate.get("error"), gate.get("help")),
+             answer.get("error"), _unagented(answer.get("help"))),
+            (False, 1, gate.get("error"), _unagented(gate.get("help"))),
             f"`scope` is refused with the gate's own error and help; "
             f"{_both(drive_result)}")
         self.assertNotIn("scopeSelection", answer, f"answer={answer!r}")
@@ -456,6 +456,13 @@ class ARustClientRefusesAnUnreadableCrateGraphAsItsScopedGateDoesTest(_ScopeBesi
 
 # The abstract scenarios are no tests of their own: only their drives run.
 del _ScopeBesideTheGate, _AnswerBesideTheGate
+
+def _unagented(lines):
+    """`lines` with each `--agent <value>` read as `--agent <agentId>`: the
+    gate's call gives `--agent` and `scope`'s none, and a line names each
+    call's own; the rest word for word."""
+    return [re.sub(r"--agent [^\s`,]+", "--agent <agentId>", str(line)) for line in lines or []]
+
 
 if __name__ == "__main__":
     unittest.main()

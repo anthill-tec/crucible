@@ -373,7 +373,8 @@ class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
                 self.assertEqual(lines[:len(refusal_help)], refusal_help,
                                  f"[{client}] the board's help comes first; {lines!r}")
                 self.assertEqual(len(lines), len(refusal_help) + 1,
-                                 f"[{client}] one retry line follows the board's help; {lines!r}")
+                                 f"[{client}] one retry line follows the board's help, "
+                                 f"and a refusal gains no next step; {lines!r}")
                 retry = lines[-1].split()
                 self.assertEqual(retry[0], VERB, f"[{client}] {lines!r}")
                 self.assertEqual(retry[retry.index("--label") + 1], LABEL, f"[{client}] {lines!r}")
@@ -385,7 +386,7 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
 
     def test_the_boards_refusal_is_relayed_with_its_help_then_the_list_command_and_no_retry(self):
         delete_path = f"{RELEASES_PATH}/{KEPT['id']}"
-        list_command = f"{VERB} --label {LABEL} --agent <agentId>"
+        list_command = f"{VERB} --label {LABEL} --agent {AGENT}"
         refusal_error = f"release {LABEL}: {KEPT['id']} is its only shipped record - refused"
         refusal_help = [
             f"{KEPT['id']} is release {LABEL}'s only shipped record; removing it would make a shipped release look unshipped",
@@ -415,7 +416,8 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
                 self.assertNotIn("removed", axi, f"[{client}] {axi!r}")
                 lines = self.help_lines(axi)
                 self.assertEqual(lines, [*refusal_help, list_command],
-                                 f"[{client}] the board's help, then the verb's list command; {lines!r}")
+                                 f"[{client}] the board's help, then the verb's list command, "
+                                 f"and no next step; {lines!r}")
                 retries = [line for line in lines
                            if line.split()[:1] == [VERB] and "--user-approved" in line]
                 self.assertEqual(retries, [],

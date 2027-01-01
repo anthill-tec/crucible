@@ -137,6 +137,10 @@ EXPECTED_FLEET_FILES = frozenset({
     "_crucible_tripwire.py",
     # The session module, loaded the same way and as eagerly.
     "_crucible_session.py",
+    # The next-steps module every answer's help is chained from.
+    "_crucible_next.py",
+    # The caller's session as the board holds it, loaded the same way.
+    "_crucible_caller.py",
     "toon.py",
     "STATUS-CONTRACT.md",
     # CR-CRU-138 §S4 -- the distribution's own limit declarations. They are

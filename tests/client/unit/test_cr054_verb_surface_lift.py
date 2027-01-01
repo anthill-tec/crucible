@@ -172,6 +172,7 @@ from unittest import mock
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
+    refuse_every_connection,
 )
 from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
@@ -241,9 +242,12 @@ class _ProjectDirFixture:
             f.write(f"CRUCIBLE_PROJECT_KEY={self._PROJECT_KEY}\n")
             f.write("CRUCIBLE_PROJECT_NAME=cr054-c4-project\n")
         # A verb resolves its board from the project it works in: declare
-        # one. Every transport here is mocked, so it is never contacted.
+        # one. Every transport here is mocked, so it is never contacted:
+        # each test stands in for the verb's own `_post`/`_get`, and the
+        # core's own reads (the caller's session read) are refused here.
         declare_and_require_board(tmpdir, _UNREACHABLE_CRUCIBLE_URL,
                                   "a lifted verb")
+        refuse_every_connection(self)
         return tmpdir
 
 

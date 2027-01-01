@@ -60,6 +60,7 @@ from tests.client.project_create_harness import (
     closed_port_url,
 )
 from tests.client.real_board import RecordingProxy
+from tests.client.resend_faults import beyond_the_callers_session_read
 from tests.client.session_verbs_harness import (
     FIELD_FLAGS,
     SPEND_FLAGS,
@@ -490,7 +491,8 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
                 with self.subTest(client=client, refused=what):
                     call = self.dispatcher.run(client, verb, *argv)
                     self.assertIs(call.axi.get("ok"), False, call.why())
-                    self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
+                    self.assertEqual(beyond_the_callers_session_read(call.records), [],
+                                     f"nothing was sent: {call.why()}")
                     self.assertEqual(call.result.returncode, BOARD_REFUSAL_EXIT,
                                      f"{CONTRACT_NAME} §5: a folder with no report in it "
                                      f"({what}), exit {BOARD_REFUSAL_EXIT}; {call.why()}")
@@ -551,7 +553,8 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
                     self.assertEqual([(where, words) for where, words in said
                                       if "runner" in words.lower()], [],
                                      f"no runner ran: nothing may speak of one; {call.why()}")
-                    self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
+                    self.assertEqual(beyond_the_callers_session_read(call.records), [],
+                                     f"nothing was sent: {call.why()}")
             self.assertEqual(runs(self.board, agent), [], "nothing was filed")
 
     # ── the values ──

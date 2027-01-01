@@ -68,6 +68,10 @@ _FAIL_SNIPPETS = {
         "if 'compile' in _s.argv[1:]:\n"
         "    _s.stdout.write(\"probe.ino:1:1: error: 'undeclared' was not declared in this scope\\n\")\n"
         "    _s.exit(1)\n"),
+    "go": (
+        "if _s.argv[1:2] == ['build']:\n"
+        "    _s.stdout.write('./probe.go:1:1: undefined: undeclared\\n')\n"
+        "    _s.exit(1)\n"),
 }
 
 _PYTHON_WRAPPER = "python-recorded"

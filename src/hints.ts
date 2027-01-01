@@ -333,7 +333,7 @@ export const cycleHints = {
 export const laneHints = {
   inFlight: (openCr: string): string[] => [
     `close ${openCr}'s plan: cr-close --cr ${openCr} --commit <sha> --agent <agentId>`,
-    `or abort it: abort --cr ${openCr} --user-approved --agent <agentId>`,
+    `or abort it: abort --cr ${openCr} --user-approved --reason <reason> --cause <spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>`,
     `run next to see what the board holds`,
   ],
 };

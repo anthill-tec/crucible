@@ -830,7 +830,8 @@ binding, unless it gives `--cycle` or its run context carries
 that the agent is bound to no cycle (or does not hold it), the run gives no
 `--release`, and the project has an active cycle, the run is refused:
 `ok:false`, `error: unattributed-run-refused`, a non-zero exit, nothing run
-and nothing filed, and `help[]` naming `--cycle` with the active cycle's id.
+and nothing filed, and `help[]` naming the call again with `--cycle` and the
+active cycle's id, then `register --agent <id> --role <role> --cycle <that id>`.
 There are four ways through: run as an agent registered bound to the cycle
 (`register --cycle <id>`), give `--cycle <id>`, carry `context.cycleId`, or
 give `--release <label>` for a release's verification run (a verb that files
@@ -918,6 +919,34 @@ echo '{"version": 1, "endState": "done", "verdict": "PASS", "acsMet": 5}' |
 The board receives the same body either way. A field given both in the JSON
 and by a flag is refused.
 
+**An agent that reports its own session is told when.** Each answer to a call
+naming `--agent` reads the agent's newest session first, and offers the
+report that is due as its first added `help[]` line, with the ids filled in:
+`session-start` after `register`, a run, a check or a gate when the board holds
+no open session, `session-state … --state working` when it holds one, and
+`session-end` after `unregister` with one open. The session commands name the
+next report: working leads to the spend and blocked, blocked to working, the
+spend to the state and the end, the end to `unregister`. An agent silent for
+half the time after which the board takes its session for lost (300 s unless
+the project set its own) is warned by its next answer:
+
+```text
+warnings[1]{code,detail}:
+  session-silent,"silent for 170 s; the board takes the session for lost after 300 s: session-state --session ses-… --state working"
+```
+
+The silence is counted on the board's clock: the time in its answer to the
+session read (its `Date`) less the session's `lastSeen`. A client whose clock
+runs ahead or behind is warned no differently, and a board that gives no time
+warns of nothing. Every id put into an offered line is quoted for a shell, and
+one that begins with a dash is given as `--agent=-lead`.
+
+`<client> --agent <id>` with no command shows the home view with `caller`: the
+session, its state and message, its spend and how long it has been silent. An
+agent a dispatcher starts runs with `CRUCIBLE_SESSION_WRITER=dispatcher`: its
+answers then offer no session command and warn of no silence. See the
+clients' contract, "The caller's session".
+
 **Spend.** The spend is given as tokens by category (`--input-tokens`,
 `--output-tokens`, `--cache-read-tokens`, `--cache-creation-tokens`,
 `--thinking-tokens`), the context loaded at the start apart from the work's own
@@ -970,6 +999,31 @@ verb checks its report against the schema before it sends anything: a report
 that breaks it is refused with exit 2, `ok:false`, an error naming the field
 and `help` naming `<verb> --help`. A report the board refuses answers the
 board's error and help, with exit 1. Each verb's `--help` lists its flags.
+
+**Whether to send it again.** Every refused answer, of these verbs and of
+every other, carries `resend` beside `error`: `yes` (it never arrived, or the
+board was busy and kept nothing), `no` (the call was wrong or was refused, or a
+run was filed), or `check` (it was sent and its answer was lost, so it may be on
+the board: read before sending). An accepted answer carries none:
+
+```text
+axi:
+  verb: session-state
+  ok: false
+  tier: none
+  events: []
+  error: "connection failed: [Errno 111] Connection refused (is Crucible running at http://<host>:<port>? …)"
+  resend: yes
+```
+
+A start answered `check` is not started again: a second start opens a second
+session, and ends the first as `unknown`. Read first: the answer's first
+`help[]` line is the read that shows whether the call was stored, here the
+home view, `--agent <id>`, whose `caller` shows the session. Only an answer
+whose board was never reached says to check that the Crucible server is
+running; a busy board's says it kept nothing and to send the call again. The
+table and its limits are the dispatcher contract's
+(`docs/CONTRACT-dispatcher-and-crucible.md` §6).
 
 **Reading sessions back.**
 
@@ -1418,13 +1472,15 @@ and one on neither a cycle nor a CR:
   --text 'moved the work to Track 2'
 ```
 
-The verb answers `verb`, `ok`, `changed`, the event's `id` and the board's
-`help`, as TOON, or as one JSON object with `--format json`. An event missing a
+The verb answers `verb`, `ok`, `changed`, the event's `id` and a `help` naming
+the next commands (the board's own address for reading the events back is not
+passed on), as TOON, or as one JSON object with `--format json`. An event missing a
 required flag, with a blank one, or with a `--cycle` or `--at` that is not a
 whole number is refused before anything is sent: exit 2, `ok:false`, an error
 naming the flag. A cycle the project does not hold is refused by the board
 (400), and so is a CR that is not the cycle's (409): the client answers the
-board's error and help, with exit 1, and nothing is recorded.
+board's error and its help, a line naming the board's address left out, with
+exit 1, and nothing is recorded.
 
 **Reading events back.**
 
@@ -1739,7 +1795,8 @@ holds more than one); `lane` is `track-<n>`, or `null` for the Solo and the
 Mainline lane. `plan-file` prints the same fields in its `ok: false` envelope, with
 `cr` still the requested CR. **To free the lane**, close the holder's plan
 (`cr-close --cr <openCr> --commit <sha> --agent <agentId>`) or abort it
-(`abort --cr <openCr> --user-approved --agent <agentId>`, with its change record),
+(`abort --cr <openCr> --user-approved --reason <reason> --cause
+<spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>`, its change record),
 then file again; `next` shows what the board holds.
 
 The wave guard answers before this one: a plan for a CR in another wave while a

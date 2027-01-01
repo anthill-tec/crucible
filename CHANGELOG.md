@@ -10,6 +10,98 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Upgrading
+
+- **Re-run the install after upgrading:** the clients load two new shared modules, `_crucible_next.py` and
+  `_crucible_caller.py`, which only the install lays down beside them.
+
+### Fixed
+
+- **Every command can be found from the answers of others** (CR-CRU-343). An agent learns what to do next from each
+  answer's `help[]` alone, but 17 of a client's 55 commands were named by no answer, and `register` named only `test`.
+  - Every answer now adds at most two lines naming what its caller likely needs next. Starting from the home view
+    (a client called with nothing) and following them reaches every command of every client. The home view opens a
+    few doors by the state it finds, and each of them opens the next.
+  - What an answer holds is filled in: its agent, cycle, session, CR, release, plan and run. A value that is not one
+    plain word is quoted for a shell in one way for every line, and one that begins with a dash is given as
+    `--agent=-lead`.
+  - Every line names every option its verb needs, so it runs as it stands: those its parser requires, what the
+    board needs (`plan-file --cycle-kind red-green`, `activity --cr <cr>`), and `--agent` wherever the verb takes
+    one, the call's own. From a folder with no `.env`, the home view names `project-create --project-dir <dir>
+    --name <name> --token <token> --agent <id> --write-env`; a `project-create` that wrote no `.env` offers the same
+    call with `--write-env` first.
+  - An orchestrator's command (`cycle-done`, `cr-close`, `plan-file` and their like) offered to an agent of another
+    role names `--agent` with `WORKFLOW_ORCHESTRATOR`, or `<orchestrator>`, and says it is the orchestrator's.
+    Whoever calls an orchestrator's verb gets its own id.
+  - `unit`, `integration`, `module`, `e2e` and `bdd` are offered only where the project declares their target;
+    `scope`'s answer names every tier. A line of words that begins with a verb is never completed as a command
+    (rust's `check the Crucible server …`). Maven's `compile` with no agent answers with an envelope.
+  - A refused answer (nothing filed) gains none of those lines: it names what puts it right, in its own words and
+    the board's. Left with nothing, it names `project-create` for a project the board does not know, else the read
+    that shows the state it was refused on (`plans`, `queue`), else its own `--help`. A run filed that failed its
+    tests keeps its next steps; a gate that failed offers no `cr-close`. `cycle-done` with a cycle still to run
+    offers no gate; the last one does, with the caller's own `--agent`. A cycle added is a fix (`--kind fix`).
+  - No `help[]` line or `error` a client prints tells its caller to call a server address. A board line that does is
+    said as the client command that does it (`session-start`, `register`, `cycle-activate`, `cycle-add`,
+    `cr-close`, `project-create`), or left out. The server's own answers keep their addresses.
+  - Only an answer whose board was never reached says to check that the Crucible server is running. A busy board's
+    says "the board was busy and kept nothing: send this again in a moment"; a refusal with no help of the board's
+    names a read or the verb's `--help`; a write whose answer was lost names first the read that shows whether it
+    was stored (the home view for a session, `plans`, `landings`, `history`, `project-meta`, `runs --cycle <id>`),
+    or says that no command shows it (`orchestrator-event`, `release-propose`, `gate-report`) and names the
+    project's page. A run refused for want of its cycle names the call again with the active cycle's `--cycle`,
+    then `register` with its role and that cycle.
+  - The plain stderr line of a refusal holds the board's words, none of its addresses or its help: its `error=` is
+    the envelope's `error`. A refused `stop` and `gate-run` carry `error` in their envelope too.
+  - The rules and the table live in one module for the seven clients, `clients/_crucible_next.py`; a client adds only
+    the commands it alone has.
+- **An agent is told which session report is due, and when it has gone quiet** (CR-CRU-343). A call that names
+  an agent first reads the agent's newest session from the board (5 s at most in all; a read that fails changes
+  nothing).
+  - After `register`, `test`, `check` and `pre-merge-gate`, the first added `help[]` line is the report that is due:
+    `session-start` when the board confirms no open session, `session-state … --state working` when one is open.
+    `unregister` names `session-end` only for an open session. `session-start` is never offered to an agent whose
+    session is open, nor when the board can't say. The session commands name the next report in turn.
+  - An open session silent for half the project's `tombstoneAfterMs` (300 s by default), and no orchestrator's,
+    gains one `session-silent` warning naming the `session-state` command that puts it right; past the whole time,
+    that the board took it for lost and the same command brings it back. The silence is counted on the board's
+    clock, the `Date` of its answer against `lastSeen`, never the client's; a board that gives no time warns of
+    nothing. A gate over several suites warns once.
+  - `<client> --agent <id>` with no command answers the home view with `caller`: the session (or `null`, or
+    `unknown`), its state and message, its spend and `silentFor`.
+  - With `CRUCIBLE_SESSION_WRITER=dispatcher`, no answer names a session command or warns of silence: the
+    dispatcher reports the session.
+  - The read lives in `clients/_crucible_caller.py`. Rust's `smoke-test` now follows `clippy`, and eda's `scope`
+    follows `integration`, so every command is still reached.
+- **A refused answer says whether to send it again** (CR-CRU-343). Every `ok:false` envelope of every verb, on all
+  seven clients, carries `resend` beside `error`; an accepted one carries none, and `error`, the exit and the plain
+  stderr line keep their form.
+  - `yes` when the board was never reached, answered busy (503), or a read got no answer; `no` for a wrong call, a
+    refusal of the client's own, a 4xx, or a run or gate that was filed; `check` when a write was sent and its answer
+    lost (timed out, cut, no JSON, another 5xx), or a write was stored and a later call failed. The word comes from
+    what the transport saw, never from the words of `error`. A heartbeat is harmless, and the caller's session read
+    never counts. The table is the contract's, `docs/CONTRACT-dispatcher-and-crucible.md` §6.
+  - A run whose tests ran and whose filing got `yes` names `auto-ingest --agent <id> --reports <folder>` where it
+    left its reports in a folder (bun, mvn, arduino).
+  - A client's refusal for a project with no key in its `.env` is now an `ok:false` envelope with its words, not a
+    bare line on stderr. Maven's `auto-ingest` with no reports now answers with an envelope.
+  - `cycle-add`, `cycle-done` and `milestone` refused by the board carry the board's words in `error`; a `milestone`
+    the board refused is no longer said to be unreachable. eda's compile record that the board refused carries its
+    words too.
+  - Every refusal now carries `error`, never empty. Gained it: `cr-close` (no open plan, several, or the board's
+    refusal, whose help is now `cycle-done <id>` of the cycle still open, else `plans`), `checkpoint`, `abort` and
+    `cycle-add` (no open plan, or several), `cycle-activate` and `cycle-done` (a cycle in no open plan),
+    `gate-run` and `gate-respond` (refused by the tool), `next` (an unreadable roadmap, several live tracks) and
+    `unregister`.
+  - A run the board did not file (refused, busy, lost, never reached), whether its tests passed or failed, names
+    only what puts it right: no `run <event>`, next tier, gate, `cycle-done` or `status`; an unknown project, the
+    one `project-create` line.
+  - A project's `.env` is written whole in one step, so a call reading it at the same moment never finds it half
+    written.
+  - The lines that offer `abort` (after `checkpoint`, `stop`, and in the board's lane refusal) and `cycle-skip` name
+    `--reason`, `--cause` and `--spec-ref`, which the command requires, so they run as they stand.
+  - Writes keep having no time bound: a board that takes a write and never answers holds the client.
+
 ### Changed
 
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took

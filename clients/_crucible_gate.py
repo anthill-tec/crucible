@@ -420,9 +420,11 @@ def _run_outcome(code, counts, error):
 
 def _adopt_suite_warnings(gate_warnings, envelope):
     """A run's own findings are the gate's: the document they rode on is not
-    printed any more, so they ride this one."""
+    printed any more, so they ride this one. The warning of silence is
+    the gate's own: it counts the silence before the gate, once."""
     for warning in (envelope or {}).get("warnings") or []:
-        if isinstance(warning, dict) and warning not in gate_warnings:
+        if isinstance(warning, dict) and warning not in gate_warnings \
+                and warning.get("code") != _core._CALLER.SILENCE_WARNING_CODE:
             gate_warnings.append(warning)
 
 

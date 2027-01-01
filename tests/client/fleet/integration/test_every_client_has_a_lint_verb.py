@@ -21,6 +21,7 @@ import importlib.util
 import signal
 import unittest
 
+from tests.client.client_fleet_envelope_census_helpers import enumerate_verbs
 from tests.client.lint_verb_harness import (
     AGENT,
     CLIENTS,
@@ -48,6 +49,18 @@ GO_MODULE_A_OUTPUT = "# example.com/alpha\n./alpha.go:3:2: unreachable code\n"
 GO_MODULE_B_OUTPUT = "# example.com/beta\n./beta.go:7:9: printf: bad verb %z\n"
 GO_MODULE_A_EXIT = 1
 GO_MODULE_B_EXIT = 2
+
+
+#: The next steps a client's `lint` answer offers that no other does, by the
+#: verb each names: rust's `workspace-clippy` (`_crucible_next.py`'s chain
+#: gives the others none of their own).
+OWN_LINT_NEXT_STEPS = {"rust": ("workspace-clippy",)}
+
+
+def _verb_of(help_line):
+    """The verb a help line names: its first word."""
+    words = str(help_line).split()
+    return words[0] if words else ""
 
 
 def _workspace_build_jobs():
@@ -93,8 +106,16 @@ class EveryClientRunsTheSameLintTest(LintDriveMixin, unittest.TestCase):
                     f"{client}: {axi!r} stderr={result.stderr[-1500:]}")
 
     def test_the_six_clients_post_the_same_body_and_print_the_same_envelope(self):
+        """The envelopes are compared whole, but for the `help` lines of a
+        client's own (`OWN_LINT_NEXT_STEPS`): the next steps
+        (`<verb> — <when>`) not every client offers. The lines all six print
+        are compared; each client's own lines are there, and each names a
+        verb that client has."""
         root = self.project(lint_table([RUFF, "check", "."], format="ruff"))
+        verbs = {client: set(enumerate_verbs(client, CLIENTS_DIR / f"{client}-crucible.py"))
+                 for client in CLIENTS}
         seen = {}
+        helps = {}
         for client in CLIENTS:
             self.board.reset()
             self.board.answer_counts(1, 0)
@@ -103,10 +124,26 @@ class EveryClientRunsTheSameLintTest(LintDriveMixin, unittest.TestCase):
             self.assertEqual(len(posts), 1,
                              f"{client}: one lint post; {axi!r} "
                              f"stderr={result.stderr[-1500:]}")
+            helps[client] = [str(h) for h in axi.get("help") or []]
             seen[client] = (
                 {k: v for k, v in posts[0].items() if k != "stack"},
                 {k: v for k, v in axi.items() if k != "context"},
                 result.returncode)
+        common = set.intersection(*(set(lines) for lines in helps.values()))
+        for client, lines in helps.items():
+            own = [line for line in lines if line not in common]
+            with self.subTest(client=client, help="its own line"):
+                self.assertEqual([_verb_of(line) for line in own],
+                                 list(OWN_LINT_NEXT_STEPS.get(client, ())),
+                                 f"{client}: its own help lines are there, and only those; "
+                                 f"help={lines!r}")
+                for line in own:
+                    self.assertIn(" — ", line,
+                                  f"{client}: only a next step may be its own; the other "
+                                  f"lines are every client's; help={lines!r}")
+                    self.assertIn(_verb_of(line), verbs[client],
+                                  f"{client}: its own help line names a verb it has: {line!r}")
+            seen[client][1]["help"] = [line for line in lines if line in common]
         reference = seen["python"]
         for client, observed in seen.items():
             with self.subTest(client=client):

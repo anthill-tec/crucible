@@ -11,8 +11,9 @@ module, so the same report sends the same body from all seven.
 - A report that breaks the schema, JSON that does not parse, and a schema
   version the client does not know are refused before anything is sent,
   naming the field: `ok: false`, the usage exit.
-- The board's own refusal is passed through with its error and help; a board
-  that cannot be reached answers as `register` does.
+- The board's own refusal is passed through with its error; its help names a
+  command of the client, never the board's address; a board that cannot be
+  reached answers as `register` does.
 - The dispatcher calls the verbs: nothing is registered first, and reporting
   needs no test tool, no coverage package and no configuration beyond the
   board and the project's key.
@@ -31,6 +32,10 @@ import os
 import shutil
 import unittest
 
+from tests.client.command_walk import (
+    assert_help_names_a_command_and_no_address,
+    client_verbs,
+)
 from tests.client.project_create_harness import (
     CLIENT_SCRIPTS,
     ScratchFleet,
@@ -88,6 +93,10 @@ class _SessionDriveCase(unittest.TestCase):
         self.root = make_session_project(self.board.base_url)
         self.addCleanup(shutil.rmtree, self.root, True)
         self.scratch = scratch_dir(self)
+
+    def verbs(self, client):
+        """`client`'s commands, from its own argparse."""
+        return client_verbs(client, self.fleet.script(client))
 
     def run_verb(self, client, verb, *argv, **kwargs):
         return drive(self.fleet.script(client), verb, self.root, *argv, **kwargs)
@@ -376,7 +385,7 @@ class AReportThatBreaksTheSchemaIsRefusedBeforeAnythingIsSentTest(_SessionDriveC
 
 class TheBoardsAnswerIsPassedThroughTest(_SessionDriveCase):
 
-    def test_the_boards_refusal_is_passed_through_with_its_error_and_help(self):
+    def test_the_boards_refusal_keeps_its_error_and_names_a_command_not_its_address(self):
         refusal = {
             "ok": False,
             "error": f"agent {AGENT} has no open session in this project",
@@ -394,8 +403,8 @@ class TheBoardsAnswerIsPassedThroughTest(_SessionDriveCase):
                 self.assertEqual(axi.get("verb"), "session-end", context)
                 self.assertIs(axi.get("ok"), False, context)
                 self.assertEqual(axi.get("error"), refusal["error"], context)
-                for line in refusal["help"]:
-                    self.assertIn(line, axi.get("help") or [], context)
+                assert_help_names_a_command_and_no_address(
+                    self, axi, self.verbs(client), context)
 
     def test_an_unreachable_board_answers_as_register_does(self):
         dead = make_session_project(closed_port_url())

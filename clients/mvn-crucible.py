@@ -1365,7 +1365,7 @@ def cmd_module(args):
     if not getattr(args, "module", None):
         raise _undeclared_tier(
             args, "module",
-            "run `module --module <m>` to run one reactor module's surefire "
+            "`module --module <m>` runs one reactor module's surefire "
             "tests (`mvn clean test -pl <m>`), or declare a `module` profile "
             "in pom.xml")
     refused = _refuse_profile_flag(args, "module", None)
@@ -1515,6 +1515,14 @@ def cmd_compile(args):
     sys.stderr.write(output)
     print(f"[compile] mvn exit={result.returncode}", file=sys.stderr)
     if not args.agent:
+        # Nothing is filed without an agent; the build's outcome still
+        # answers in an envelope, as every verb does.
+        ok = result.returncode == 0
+        _emit_axi("compile", ok,
+                  {"exit": result.returncode,
+                   "help": ["compile --agent <agentId> — the build filed on the board"]},
+                  _axi_context(project_dir), list(preflight_warnings),
+                  f"compile: ok={ok} exit={result.returncode}")
         return result.returncode
     resp = _file_compile(project_dir, args.agent, output,
                          context=_axi().cycle_context(_run_context(), cycle))
@@ -2006,8 +2014,11 @@ def cmd_auto_ingest(args):
     dirs = su + fs
     if not dirs:
         print("[auto-ingest] no reports found", file=sys.stderr)
-        rc, _, _ = _compile_fallback(maven_dir, project_dir, args.agent,
-                                  _common_mvn_flags(args), context=ctx)
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, _common_mvn_flags(args), context=ctx)
+        # The verb's answer, as every other no-report exit gives one.
+        _emit_compile_fallback_axi("auto-ingest", rc, build_output, project_dir,
+                                   args.agent, preflight_warnings, cycle_id=echoed)
         return rc
     _warn_if_stale(dirs)
     # CR-CRU-111 §S2/AC3 — this verb runs NO maven: it ingests surefire/failsafe
@@ -3068,6 +3079,13 @@ def main():
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "check": ("compile — the test sources compiled",),
+        "e2e": ("docker-up — the e2e services up",),
+        "docker-up": ("e2e --agent <agentId> — the end-to-end tier, the services up",
+                      "docker-down — the services down"),
+    })
 
     r = sub.add_parser("register",
                        help="Register / heartbeat an agent. TDD roles must bind a "

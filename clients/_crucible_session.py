@@ -254,7 +254,7 @@ def add_session_verbs(sub, func, add_project_dir_arg):
                   "The agent whose open session this reports on (sent as agentId)."))
         if verb != "session-start":
             parser.add_argument(
-                "--session", dest="session_id", metavar="ID",
+                "--session", metavar="ID",
                 help="The session this reports on, by the id session-start answered.")
         parser.add_argument(
             "--report", dest="session_report", metavar="FILE|-",
@@ -566,7 +566,7 @@ def _target(args, verb):
     """The body keys naming the session: `agentId` and, on a later verb,
     `session`, as given."""
     agent = getattr(args, "agent", None)
-    session = getattr(args, "session_id", None)
+    session = getattr(args, "session", None)
     if verb == "session-start":
         if not agent:
             raise _Refused("session-start needs --agent <id>: the agent the "

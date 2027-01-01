@@ -73,6 +73,12 @@ BARE_BODY = {"projectKey": PROJECT_KEY, "reporter": REPORTER, **BARE}
 #: Empty and blank text.
 NO_WORDS = ("", "   ", "\t")
 
+#: The help an event's answer carries: the board's address lines are left
+#: out, and the client names the verb that reads beside it.
+RECORDED_HELP = ["quota --provider <provider> --plan <plan> --window <window> --used-percent "
+                 f"<percent> --resets-at <ms> --agent {REPORTER} — a provider plan's windows, "
+                 "as reported"]
+
 
 class _EventDriveCase(unittest.TestCase):
     """One board double and one scratch fleet per class, the double cleared
@@ -202,7 +208,9 @@ class TheEnvelopeAnswersTheBoardsEventTest(_EventDriveCase):
                 self.assert_recorded_sending(client, result, axi, BARE_BODY)
                 context = why(result, axi)
                 self.assertIs(axi.get("changed"), True, context)
-                self.assertEqual(axi.get("help"), EVENT_HELP, context)
+                self.assertEqual(axi.get("help"), RECORDED_HELP, context)
+                for line in EVENT_HELP:
+                    self.assertNotIn(line, axi.get("help") or [], context)
 
     def test_the_envelope_answers_the_same_as_one_json_object_with_format_json(self):
         for client in CLIENT_SCRIPTS:
@@ -220,7 +228,7 @@ class TheEnvelopeAnswersTheBoardsEventTest(_EventDriveCase):
                 self.assertEqual(
                     {k: envelope.get(k) for k in ("verb", "ok", "changed", "id", "help")},
                     {"verb": EVENT_VERB, "ok": True, "changed": True,
-                     "id": RECORDED_EVENT, "help": EVENT_HELP}, context)
+                     "id": RECORDED_EVENT, "help": RECORDED_HELP}, context)
                 self.assertEqual(self.board.events(), [BARE_BODY], context)
 
 
@@ -304,7 +312,10 @@ class TheBoardsAnswerIsPassedThroughTest(_EventDriveCase):
                     self.assertIs(axi.get("ok"), False, context)
                     self.assertEqual(axi.get("error"), refusal["error"], context)
                     for line in refusal["help"]:
-                        self.assertIn(line, axi.get("help") or [], context)
+                        self.assertNotIn(line, axi.get("help") or [], context)
+                    # A refusal gains no next step: left with no line, it
+                    # names the read that shows its cycle and its CR.
+                    self.assertEqual(axi.get("help"), ["plans — the open plans"], context)
 
     def test_an_unreachable_board_answers_as_it_does_for_session_start(self):
         dead = make_session_project(closed_port_url())

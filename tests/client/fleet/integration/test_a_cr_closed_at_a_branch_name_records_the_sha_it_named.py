@@ -259,7 +259,7 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
                       f"the refusal names the ref git could not resolve; {axi!r}")
         self.assertEqual(axi.get("help"),
                          [f'cr-close --commit <sha> --cr {cr} '
-                          f'--accept-failing-gate "<reason>"'],
+                          f'--accept-failing-gate "<reason>" --agent {AGENT}'],
                          "the re-run carries the gate acceptance the close was "
                          "given, so the gate does not refuse it")
         self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
@@ -281,7 +281,7 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
         self.assertEqual(code, 1, f"axi={axi!r} stderr={err!r}")
         self.assertEqual((axi.get("verb"), axi.get("ok")), ("cr-close", False), f"{axi!r}")
         self.assertIn(UNKNOWN_REF, str(axi.get("error")), f"{axi!r}")
-        self.assertEqual(axi.get("help"), [f"cr-close --commit <sha> --cr {cr}"],
+        self.assertEqual(axi.get("help"), [f"cr-close --commit <sha> --cr {cr} --agent {AGENT}"],
                          "a close given no gate acceptance is offered none")
         self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
         self.assertEqual(self._landings(cr), [], "nothing was posted")

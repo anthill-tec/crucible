@@ -291,8 +291,9 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             f"written anew with `{WRITE_VARIABLE}=1` set for that test.",
             "",
             "Every answer is an envelope that says `ok`; a command exits non-zero when it is "
-            f"refused. **{REFUSAL_EXIT}** {rule(REFUSAL_EXIT)} Send a refusal again only when "
-            "its error says *connection failed*, or that the board is busy.",
+            f"refused. **{REFUSAL_EXIT}** {rule(REFUSAL_EXIT)} Send a refused call again only "
+            "when its `resend` says `yes`; on `check`, look at the board first (the contract's "
+            "§6).",
             "",
             "**Placeholders:**",
             "",

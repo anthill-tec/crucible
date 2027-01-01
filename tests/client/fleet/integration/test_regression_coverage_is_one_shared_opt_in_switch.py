@@ -52,7 +52,10 @@ from tests.client.live_run_harness import (
     write_fake_bun,
     write_fake_native,
 )
-from tests.client.regression_coverage_is_one_shared_opt_in_switch_helpers import ActiveCycleBoard
+from tests.client.regression_coverage_is_one_shared_opt_in_switch_helpers import (
+    ActiveCycleBoard,
+)
+from tests.client.resend_faults import beyond_the_callers_session_read
 
 TOON = load_toon()
 TIMEOUT = 120
@@ -312,9 +315,10 @@ class PythonCovSourceWithoutCoverageIsRefusedTest(_PythonProject,
         self.assertNotEqual(result.returncode, 0,
                             f"a refusal exits non-zero; {_diagnostics(result)}")
         self.assertEqual(
-            self.board.seen(), [],
-            f"refused before anything reaches the board — no GET, no "
-            f"heartbeat, no run start, no ingest; {_diagnostics(result)}")
+            beyond_the_callers_session_read(self.board.seen()), [],
+            f"refused before anything reaches the board — no GET but the "
+            f"caller's session read, no heartbeat, no run start, no ingest; "
+            f"{_diagnostics(result)}")
         self.assertEqual(
             self.interpreter_runs(), [],
             f"the interpreter is never launched; {_diagnostics(result)}")

@@ -1235,7 +1235,7 @@ def _run_tier_place(args, tier):
             _axi().declared_tier_surface_line(surface, tier))
         refusal.help.insert(
             1, f"or add {_TIER_PLACES[tier]}/Makefile with a `junit` target, "
-               f"the {tier} tests' own place, then re-run `{tier}`; or name "
+               f"the {tier} tests' own place, then send this call again; or name "
                f"another directory with --dir")
         raise refusal
     # The run's stream key is `<dir>/<target>`, so the resolved place rides
@@ -2074,6 +2074,10 @@ def main():
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "check": ("compile — the sketch compiled",),
+    })
 
     t = sub.add_parser("test", parents=[common],
                        help="run native host tests (make junit) -> /api/v2/runs (§S2)")

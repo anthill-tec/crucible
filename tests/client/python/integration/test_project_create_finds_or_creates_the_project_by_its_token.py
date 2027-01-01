@@ -22,15 +22,16 @@ import os
 import shutil
 import unittest
 
+from tests.client.command_walk import server_addresses
 from tests.client.project_create_harness import (
     ARCHIVED_PROJECT_HELP,
-    ENVELOPE_HELP,
     BoardDouble,
     BoardDoubleMixin,
     ScratchFleet,
     closed_port_url,
     drive,
     empty_or_malformed_keys,
+    envelope_help_without_env,
     key_for_token,
     make_project_dir,
     names_code,
@@ -66,7 +67,8 @@ class ProjectCreateCreatesTheTokensProjectTest(BoardDoubleMixin, unittest.TestCa
         self.assertIs(axi.get("created"), True)
         self.assertEqual(axi.get("source"), "token")
         self.assertEqual(axi.get("name"), "Widget Works")
-        self.assertEqual(axi.get("help"), ENVELOPE_HELP)
+        self.assertEqual(axi.get("help"),
+                         envelope_help_without_env(os.path.abspath(root), TOKEN))
 
     def test_the_requests_run_in_the_specified_order_archived_check_create_agents_register_patch(self):
         root = self.project_root()
@@ -200,7 +202,7 @@ class ProjectCreateUsesAKeyAlreadyInEnvTest(BoardDoubleMixin, unittest.TestCase)
                          [("GET", f"/api/v2/projects/{OTHER_KEY}/metadata")])
         self.assertEqual((root / ".env").read_bytes(), env)
 
-    def test_an_env_key_whose_project_is_archived_is_refused_with_the_boards_help(self):
+    def test_an_env_key_whose_project_is_archived_is_refused_with_help_that_names_no_address(self):
         self.board.add_project(OTHER_KEY, archived=True)
         env = f"CRUCIBLE_PROJECT_KEY={OTHER_KEY}\n".encode()
         root = self.project_root(env)
@@ -211,9 +213,16 @@ class ProjectCreateUsesAKeyAlreadyInEnvTest(BoardDoubleMixin, unittest.TestCase)
         self.assertIs(axi.get("ok"), False)
         self.assertTrue(names_code(axi, "project-key-archived"), axi)
         self.assertIn(OTHER_KEY, str(axi.get("error")))
+        lines = [str(line) for line in axi.get("help") or []]
         for step in ARCHIVED_PROJECT_HELP:
-            self.assertIn(step, axi.get("help") or [],
-                          "the board's own archived-project help is carried")
+            if server_addresses(step):
+                self.assertNotIn(step, lines,
+                                 "a help line naming the board's address is not carried")
+            else:
+                self.assertIn(step, lines,
+                              "the board's own archived-project help is carried")
+        self.assertEqual([line for line in lines if server_addresses(line)], [],
+                         f"no help line names a server address: {lines!r}")
         self.assertEqual(self.board.writes(), [])
         self.assertEqual((root / ".env").read_bytes(), env)
 

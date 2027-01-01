@@ -57,7 +57,10 @@ from pathlib import Path
 from unittest import mock
 
 from tests.client.live_run_harness import get_answering_health
-from tests.client.client_fleet_envelope_census_helpers import install_project_limits
+from tests.client.client_fleet_envelope_census_helpers import (
+    install_project_limits,
+    refuse_every_connection,
+)
 from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -163,6 +166,9 @@ class _BaseMvnIsolationTest(unittest.TestCase):
         with open(os.path.join(self.tmpdir, ".env"), "w") as f:
             f.write(f"CRUCIBLE_PROJECT_KEY={self.PROJECT_KEY}\n")
         install_project_limits(self.tmpdir)
+        # The core's own reads (the caller's session read) go past the
+        # mocked `_post`/`_get`: answer them as an unreachable board does.
+        refuse_every_connection(self)
         self._saved_env = {k: os.environ.get(k) for k in self.ENV_KEYS}
         for k in self.ENV_KEYS:
             os.environ.pop(k, None)
