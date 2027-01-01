@@ -117,4 +117,18 @@ describe("the wheel does what it does today", () => {
     expect(now.until - now.since, "at the zoom it had").toBe(stretch);
     expect(now.since - was.since, "by a tenth of the view's width, as 100 of its 1000 pixels").toBe(Math.round(stretch / 10));
   });
+
+  test("the lanes scrolled by the browser and the chart drawn again before the scroll's event comes, the lanes stay where they were scrolled to", async () => {
+    await open();
+    const room = (): HTMLElement => holderOf([...parts("timeline-lane"), ...parts("timeline-lane-label")]) as HTMLElement;
+    const first = room();
+    // The browser scrolls the room at once; its scroll event comes with a later frame.
+    first.scrollTop = 120;
+    const runs = parts("timeline-switch").find((s) => s.getAttribute("data-switch") === "runs")!;
+    await actThenSettle(() => runs.click());
+    await actThenSettle(() => runs.click());
+    const again = room();
+    expect(again, "the chart was drawn again").not.toBe(first);
+    expect(again.scrollTop, "the lanes stay where the browser scrolled them").toBe(120);
+  });
 });
