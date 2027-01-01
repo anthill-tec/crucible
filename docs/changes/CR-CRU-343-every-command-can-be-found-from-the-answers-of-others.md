@@ -1,6 +1,6 @@
 # CR-CRU-343 — every command can be found from the answers of others
 
-**Status:** APPROVED 2026-12-29 (the user, `resend` included) · filed 2026-12-28, a deviation from the agreed contract, found by the user · design points ruled by Genesis, his delegate (Sandesh #3452) · gap analysis 2026-12-29
+**Status:** COMPLETED 2027-01-01 · 7 of 7 criteria met; the first review's seven faults and the second's one (a refused close led round in a circle) mended in the fix cycle. Left as they are: the small remarks of both reviews; for a later SCRUM: no command reads back an orchestrator's event, a proposed release with no CR, or a gate's report; python and rust lose the results of a run whose start the board was too busy to take; several runs at once under one agent id are not all stored, each saying so · approved 2026-12-29 (the user, `resend` included) · filed 2026-12-28, a deviation from the agreed contract, found by the user · design points ruled by Genesis, his delegate (Sandesh #3452) · gap analysis 2026-12-29
 **Type:** fix
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327, CR-CRU-328, CR-CRU-341
 **Release:** 1.1.0, wave 13
