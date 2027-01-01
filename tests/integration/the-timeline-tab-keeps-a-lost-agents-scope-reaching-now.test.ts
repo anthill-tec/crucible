@@ -18,15 +18,18 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { actThenSettle, unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
 import { clock, stopTimelineBoards } from "../helpers/timeline-board";
-import { RELEASE, all, choose, timelinePane, zoomButton } from "../helpers/timeline-tab-board";
+import { RELEASE, TIMELINE_PATH, all, choose, mountTimeline, timelinePane, zoomButton } from "../helpers/timeline-tab-board";
+import { VIEW_WIDTH, measureTheView } from "../helpers/timeline-line";
 import { settleTwice } from "../helpers/timeline-tab-marks";
 import {
   VERIFY_LAST,
   closeInAtNow,
   fit,
   fitted,
+  holdIntervals,
   m,
   open,
+  pageBoard,
   readsNow,
   readsSince,
   releaseHeldIntervals,
@@ -275,11 +278,21 @@ describe("on a view fitted to a scope that reaches now, fit stays lit however la
 
 /** CR-OLD's hour of work, nine days before m0: the release's first record. */
 const RELEASE_FIRST = m(-9 * 24 * 60);
-/**
- * The view's width in pixels as the page holds it here: happy-dom lays
- * nothing out, so the page keeps the width it draws at until it measures one.
- */
-const VIEW_PX = 1100;
+/** The view's width in pixels, as the page measures it (tests/helpers/timeline-line.ts). */
+const VIEW_PX = VIEW_WIDTH;
+
+/** A tab opened at `at` on the scene's board, its view measured VIEW_PX wide, fitted to the release. */
+async function openOnTheRelease(s: Scene, at: number): Promise<void> {
+  releaseHeldIntervals();
+  clock(at);
+  await mountTimeline(pageBoard(s.board), TIMELINE_PATH, {}, () => {
+    holdIntervals();
+    measureTheView();
+  });
+  await settleTwice();
+  await choose("release", RELEASE);
+  await settleTwice();
+}
 
 // A view fitted to a release nine days long grows by a few milliseconds of
 // its ten days a tick: fitted anew at each, it would draw every lane again to
@@ -288,9 +301,7 @@ const VIEW_PX = 1100;
 describe("a fitted view that grows is fitted anew only once an edge would move by half a pixel or more", () => {
   test("over ten minutes of ticks the release's fit stands, its lanes not drawn again, until an edge would move by half a pixel; then it is the fit of that moment, and a fresh tab's within half a pixel", async () => {
     const s = await scene("timeline-fit-grows-by-half-a-pixel", "CR-B", true, "CR-A");
-    await open(s, m(20));
-    await choose("release", RELEASE);
-    await settleTwice();
+    await openOnTheRelease(s, m(20));
     // Both agents heard just after: nobody's time to be lost comes before m30.
     await reportAndFrame(s, s.verify, m(20) + 5_000, 0.25);
     await reportAndFrame(s, s.green, m(20) + 5_000, 0.35);
@@ -328,9 +339,7 @@ describe("a fitted view that grows is fitted anew only once an edge would move b
     expect(refits, "ten minutes on, an edge would have moved by more than half a pixel").toBeGreaterThanOrEqual(1);
     const openSummary = summaryParts();
 
-    await reopen(s, m(30));
-    await choose("release", RELEASE);
-    await settleTwice();
+    await openOnTheRelease(s, m(30));
     const fresh = fitted();
     expect(fresh, "the fresh tab: the release from its first record to now, and lit").toEqual({ view: fitOf(RELEASE_FIRST, m(30)), lit: "true" });
     // The open tab's view is the fit of a moment before, no edge of it half a
