@@ -66,6 +66,7 @@ from tests.client.command_walk import (
     REPORTS,
     STOOD_IN,
     ClientWalk,
+    WalkState,
     added_verb_environment,
     client_verbs,
     error_text,
@@ -238,6 +239,29 @@ def _probe_all(prober, proxy_url):
     return prober
 
 
+#: Where every verb the walk called is called once more: a project whose
+#: `.env` names a key the board does not hold, so the board refuses it.
+UNHELD_LABEL = "every verb, in a project the board does not hold"
+
+
+def _each_verb_in_an_unheld_project(refuser, walk):
+    """Each verb `walk` called (not stood in for), once, as the walk ran it
+    (its first accepted call, else its first), in a project of `refuser`'s
+    the board does not hold."""
+    ctx, _none = refuser.probe(UNHELD_LABEL, (), project_key=UNKNOWN_PROJECT)
+    state = WalkState(UNHELD_LABEL, ORCHESTRATOR, ())
+    calls = [a for a in walk.answers if a.called and a.argv and not a.stood_in]
+    for verb in sorted({a.called[0] for a in calls}):
+        mine = [a for a in calls if a.called[0] == verb]
+        answer = next((a for a in mine if a.axi and not refused(a.axi)), mine[0])
+        argv = list(answer.argv)
+        if "--project-dir" in argv[:-1]:
+            old = argv[argv.index("--project-dir") + 1]
+            argv = [word.replace(old, ctx["dir"]) for word in argv]
+        refuser.read(state, answer.identity, ctx, answer.called, argv, followed=False)
+    return refuser
+
+
 class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
 
     @classmethod
@@ -287,6 +311,13 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
             for future in [pool.submit(job) for job in jobs]:
                 future.result()
         cls.seconds = time.monotonic() - started
+        cls.refusers = {stack: ClientWalk(stack, walk.script, walk.verbs, cls.board, fake_bin)
+                        for stack, walk in cls.walks.items()}
+        cls.cleanups += [w.close for w in cls.refusers.values()]
+        with ThreadPoolExecutor(max_workers=len(cls.refusers)) as pool:
+            for future in [pool.submit(_each_verb_in_an_unheld_project, cls.refusers[stack], walk)
+                           for stack, walk in cls.walks.items()]:
+                future.result()
         refused = [r for w in [*cls.walks.values(), cls.added] for r in w.refused_setups]
         if refused:
             raise RuntimeError("fixture: a state could not be set up:\n" + "\n".join(refused))
@@ -676,6 +707,23 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                          if a.axi and a.axi.get("ok") is not True
                          and a.axi.get("resend") != ("yes" if a.state == BUSY_LABEL else "no")]
                 self.assertEqual(wrong, [], f"{len(wrong)} refusals:\n" + "\n".join(wrong))
+
+    def test_every_refusal_of_every_verb_says_why_in_its_error(self):
+        # Every verb the walk called, called once more in a project the board
+        # does not hold; and the walk's refusals and the probes': the board's
+        # 4xx, a busy board's, and the client's own.
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                once = self.refusers[stack].answers
+                walked = {a.called[0] for a in self.walks[stack].answers
+                          if a.called and not a.stood_in}
+                self.assertEqual(sorted(walked - {a.called[0] for a in once}), [],
+                                 f"{stack}: each verb is called in a project the board "
+                                 f"does not hold")
+                silent = [a.where() for a in [*self.answers(stack), *once]
+                          if a.axi and refused(a.axi) and not error_text(a.axi).strip()]
+                self.assertEqual(silent, [], f"{len(silent)} refusals say nothing in "
+                                 f"`error`:\n" + "\n".join(silent))
 
 
 if __name__ == "__main__":
