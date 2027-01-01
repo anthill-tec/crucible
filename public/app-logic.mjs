@@ -2659,21 +2659,18 @@ export function timelineLaneWords(sessions, scope, now, runs = []) {
 /**
  * Every word a role's lane says about a scope, one at a time, sorted: its
  * words (`timelineLaneWords`) and its idle spells between two of its sessions
- * on record, an idle spell giving way where the lane has not started. The
+ * on record, from the scope's start on: before it the lane says nothing of
+ * the scope, and an idle spell gives way where the lane has not started. The
  * chart's lane and the line's word at a moment (`timelineLaneWordAt`) both
  * read it, so the two say the same.
  */
 export function timelineLaneSays(sessions, scope, now, runs = []) {
   const words = timelineLaneWords(sessions, scope, now, runs);
-  const notYet = words.find((w) => w.word === "not-started");
+  const from = words.find((w) => w.word === "not-started")?.end ?? scope.first;
   const idle = [];
   for (const i of timelineIdleSpells(sessions, now)) {
-    if (notYet === undefined || i.end <= notYet.start || i.start >= notYet.end) {
-      idle.push({ word: "idle", start: i.start, end: i.end });
-      continue;
-    }
-    if (i.start < notYet.start) idle.push({ word: "idle", start: i.start, end: notYet.start });
-    if (i.end > notYet.end) idle.push({ word: "idle", start: notYet.end, end: i.end });
+    const start = Math.max(i.start, from);
+    if (i.end > start) idle.push({ word: "idle", start, end: i.end });
   }
   return [...words, ...idle].sort((a, b) => a.start - b.start || a.end - b.end);
 }
