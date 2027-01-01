@@ -29,6 +29,9 @@ Step("its release holds a CR whose work runs now", async ({ page, request, world
     cost: billed(0.3),
     spend: [],
   });
+  // The CR's cycle still open, as a real board answers a wave whose work runs
+  // now: its records reach now by what the page holds, with no read.
+  records.cycles.push({ cycleId: 1401, planId: 140, cr: CR, kind: "red-green", label: "the work running now", startedAt: NOW - 20 * MINUTE });
   const extent = { first: T + 5 * MINUTE, last: NOW };
   world.timeline = await answerTimeline(page, records, {
     [`cr:${CR}`]: extent,
