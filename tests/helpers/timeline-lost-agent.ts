@@ -89,6 +89,22 @@ export async function tickAt(at: number): Promise<void> {
   await tick();
 }
 
+/**
+ * The page's clock tick run at `at`, and what it leads to drawn `laterMs`
+ * after, as a browser draws it: the tick's task ends, the page's bindings run
+ * in a task of their own, and the clock has moved on by then.
+ */
+export async function tickAtDrawnLater(at: number, laterMs: number): Promise<void> {
+  clock(at);
+  const ticks = held.filter((h) => h.ms === CLOCK_TICK_MS);
+  expect(ticks, "the shell asks for one ten-second clock tick").toHaveLength(1);
+  await actThenSettle(() => {
+    ticks[0]!.fn();
+    clock(at + laterMs);
+  });
+  await settleTwice();
+}
+
 /** `n` minutes after T0. */
 export const m = (n: number): number => T0 + n * MINUTE;
 

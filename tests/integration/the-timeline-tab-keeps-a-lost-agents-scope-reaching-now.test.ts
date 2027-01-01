@@ -15,9 +15,11 @@
 // scene). The orchestrator's session is open on CR-A and silent throughout,
 // so a fresh tab's CR-A reaches the moment of its read.
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { unmountUi } from "../helpers/ui-mount";
+import { actThenSettle, unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
-import { stopTimelineBoards } from "../helpers/timeline-board";
+import { clock, stopTimelineBoards } from "../helpers/timeline-board";
+import { RELEASE, all, choose, timelinePane, zoomButton } from "../helpers/timeline-tab-board";
+import { settleTwice } from "../helpers/timeline-tab-marks";
 import {
   VERIFY_LAST,
   closeInAtNow,
@@ -36,6 +38,7 @@ import {
   summaryLengthWords,
   summaryParts,
   tickAt,
+  tickAtDrawnLater,
   type Reads,
   type Says,
   type Scene,
@@ -229,5 +232,112 @@ describe("on a tab that follows now, a scope with nothing of it still open once 
     expect(openTab.says, "the open tab, fitted: the reviewer's mark and its lane's words").toEqual(fresh.says);
     expect(openTab.summary, "the open tab, fitted: the summary").toEqual(fresh.summary);
     expect(openTab.fit.view, "the open tab's fit: the same view").toEqual(fresh.fit.view);
+  });
+});
+
+/** The fit of records from `first` to `last`: a tenth of them either side. */
+const fitOf = (first: number, last: number): { since: number; until: number } => {
+  const pad = Math.round((last - first) / 10);
+  return { since: first - pad, until: last + pad };
+};
+
+// A browser draws what a tick or a click did in a task of its own, a
+// millisecond or more after it: by then the clock, and so the end of a scope
+// that reaches now, has moved on. Whether the view is the fitted one is the
+// page's to know from its own fit, not from a fit made again when it draws.
+describe("on a view fitted to a scope that reaches now, fit stays lit however late after the fit the page draws it", () => {
+  test("ticks that fit the view anew and a click on fit, each drawn a millisecond later, leave fit lit; zoomed in, it is not", async () => {
+    const s = await scene("timeline-fit-lit-drawn-later", "CR-B", false, "CR-A");
+    await open(s, m(20));
+    expect(fitted().lit, "opened fitted to CR-A").toBe("true");
+
+    for (const at of [m(20) + 10_000, m(20) + 20_000, m(20) + 30_000]) {
+      await tickAtDrawnLater(at, 1);
+      expect(fitted(), `the tick at m20 + ${(at - m(20)) / 1000} s, drawn a millisecond later: CR-A from m0 to the tick, and lit`).toEqual({
+        view: fitOf(m(0), at),
+        lit: "true",
+      });
+    }
+
+    await actThenSettle(() => zoomButton("in").click());
+    await settleTwice();
+    expect(fitted().lit, "zoomed in, the view is not the fitted one").toBe("false");
+
+    const at = m(20) + 30_001;
+    await actThenSettle(() => {
+      all("timeline-fit", timelinePane())[0]!.click();
+      clock(at + 1);
+    });
+    await settleTwice();
+    expect(fitted(), "fit clicked, drawn a millisecond later: CR-A from m0 to the click, and lit").toEqual({ view: fitOf(m(0), at), lit: "true" });
+  });
+});
+
+/** CR-OLD's hour of work, nine days before m0: the release's first record. */
+const RELEASE_FIRST = m(-9 * 24 * 60);
+/**
+ * The view's width in pixels as the page holds it here: happy-dom lays
+ * nothing out, so the page keeps the width it draws at until it measures one.
+ */
+const VIEW_PX = 1100;
+
+// A view fitted to a release nine days long grows by a few milliseconds of
+// its ten days a tick: fitted anew at each, it would draw every lane again to
+// move no edge by a pixel. It is fitted anew once an edge would move by half a
+// pixel or more; what tells the time alone goes on meanwhile.
+describe("a fitted view that grows is fitted anew only once an edge would move by half a pixel or more", () => {
+  test("over ten minutes of ticks the release's fit stands, its lanes not drawn again, until an edge would move by half a pixel; then it is the fit of that moment, and a fresh tab's within half a pixel", async () => {
+    const s = await scene("timeline-fit-grows-by-half-a-pixel", "CR-B", true, "CR-A");
+    await open(s, m(20));
+    await choose("release", RELEASE);
+    await settleTwice();
+    // Both agents heard just after: nobody's time to be lost comes before m30.
+    await reportAndFrame(s, s.verify, m(20) + 5_000, 0.25);
+    await reportAndFrame(s, s.green, m(20) + 5_000, 0.35);
+    let shown = fitted();
+    expect(shown.lit, "fitted to the release").toBe("true");
+
+    let lanes = all("timeline-lane", timelinePane());
+    expect(lanes.length, "the release's lanes are drawn").toBeGreaterThan(0);
+    let refits = 0;
+    let stood = 0;
+    for (let at = m(20) + 10_000; at <= m(30); at += 10_000) {
+      const before = shown.view;
+      await tickAt(at);
+      const now = fitted();
+      const fit = fitOf(RELEASE_FIRST, at);
+      const half = (before.until - before.since) / VIEW_PX / 2;
+      const moves = Math.abs(fit.since - before.since) >= half || Math.abs(fit.until - before.until) >= half;
+      const when = `the tick at m${((at - m(0)) / 60_000).toFixed(2)}`;
+      expect(now.lit, `${when}: fit lit`).toBe("true");
+      if (moves) {
+        expect(now.view, `${when}: an edge would move by half a pixel or more, so the view is the fit of that moment`).toEqual(fit);
+        refits += 1;
+        lanes = all("timeline-lane", timelinePane());
+      } else {
+        expect(now.view, `${when}: no edge would move by half a pixel, so the view stands`).toEqual(before);
+        expect(
+          lanes.every((l) => l.isConnected),
+          `${when}: no lane drawn again`,
+        ).toBe(true);
+        stood += 1;
+      }
+      shown = now;
+    }
+    expect(stood, "most ticks move no edge by half a pixel").toBeGreaterThan(refits);
+    expect(refits, "ten minutes on, an edge would have moved by more than half a pixel").toBeGreaterThanOrEqual(1);
+    const openSummary = summaryParts();
+
+    await reopen(s, m(30));
+    await choose("release", RELEASE);
+    await settleTwice();
+    const fresh = fitted();
+    expect(fresh, "the fresh tab: the release from its first record to now, and lit").toEqual({ view: fitOf(RELEASE_FIRST, m(30)), lit: "true" });
+    // The open tab's view is the fit of a moment before, no edge of it half a
+    // pixel from the fresh tab's: that is what it waits for before fitting anew.
+    const half = (fresh.view.until - fresh.view.since) / VIEW_PX / 2;
+    expect(Math.abs(shown.view.since - fresh.view.since), "the open tab's start within half a pixel of the fresh tab's").toBeLessThan(half);
+    expect(Math.abs(shown.view.until - fresh.view.until), "the open tab's end within half a pixel of the fresh tab's").toBeLessThan(half);
+    expect(openSummary, "the summary goes on as now: the fresh tab's").toEqual(summaryParts());
   });
 });
