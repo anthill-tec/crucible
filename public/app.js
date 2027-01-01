@@ -103,6 +103,15 @@
     const quotaPlans = van.state([]);
     const quotaClock = van.state(0);
     const openPlanKey = van.state(null);
+    // The spot the Timeline was left at, on the page a run or a cycle was
+    // opened on from it (its history entry keeps it, over a reload too); and
+    // the spot ← timeline is bringing back.
+    const tlBack = van.state(history.state?.timelineBack ?? null);
+    let tlComingBack = null;
+    const tlBackLands = (route) => {
+      const back = tlBack.val;
+      if (back !== null && route.page === "workspace" && route.projectKey === back.projectKey && route.timeline !== true && route.roadmap !== true) state.workspaceTab = back.tab;
+    };
 
     // CR-CRU-014 §S3 — a cold /p/<key>/roadmap deep-link lands on the Roadmap
     // tab (mirrors how a /run/<id> deep-link lands the run overlay); every
@@ -112,6 +121,7 @@
     if (state.route.roadmap === true) state.workspaceTab = "Roadmap";
     timelineTabFollows(state.route);
     runsTabFollows(state.route);
+    tlBackLands(state.route);
 
     // Bumped on every wholesale replacement of `state.openRuns` and of
     // `state.agents`. A binding subscribes only to the fields it read when it
@@ -194,6 +204,7 @@
     }
 
     function navigate(pathname, search = "") {
+      tlBack.val = null;
       const next = L.routeParse(pathname);
       // CR-CRU-016 AC2 — opening a detail: remember the ACTIVE pane's own
       // scrollTop so closing can restore the feed at its exact position.
@@ -429,6 +440,8 @@
       roadmapTabFollows(next);
       timelineTabFollows(next);
       runsTabFollows(next);
+      tlBack.val = history.state?.timelineBack ?? null;
+      tlBackLands(next);
       if (sameSurface) followReleaseRuns();
       if (sameSurface && next.indices === true && prev.indices !== true) void refetchIndices();
     });
@@ -4019,6 +4032,7 @@
         // Always yield a node (empty placeholder when no feedback) so VanJS
         // keeps this reactive binding alive — a `null`-first derived child is
         // GC'd and never re-renders (same guard as the home feed at §S0b).
+        TimelineBack("Runs"),
         () => AnchorFetchFeedback() ?? span({ "aria-hidden": "true" }),
         () => ReleaseFilterBanner() ?? span({ "aria-hidden": "true" }),
         WorkspaceRunsFeed(),
@@ -8514,11 +8528,41 @@
         tlNothing.val = false;
         tlRev.val += 1;
       }
-      if (tlScope.val !== null || tlNothing.val) {
+      // Come back by ← timeline: the spot it was left at, as it was.
+      if (tlComingBack !== null && tlComingBack.projectKey === key) {
+        const back = tlComingBack;
+        tlComingBack = null;
+        tlScope.val = back.scope;
+        tlNothing.val = false;
+        tlView.val = back.view;
+        tlLinePut.val = back.line === null ? null : { store: tl, at: back.line };
+        tlRoomTop = back.scroll;
+        tl.addressRead = true;
+        tlRev.val += 1;
+        if (back.scope !== null) void timelineFit(back.scope, true);
+        timelineReadView();
+        return;
+      }
+      if (tlScope.val !== null || tlNothing.val || tlView.val !== null) {
         timelineReadView();
         return;
       }
       if (roadmapLanded.val !== key) return;
+      // Opened at an address: what it names, once; nonsense as if none.
+      if (tl.addressRead !== true) {
+        tl.addressRead = true;
+        const read = L.timelineAddressRead(location.search, Array.from(state.queue));
+        if (read !== null && "scope" in read) {
+          void timelineFit(read.scope);
+          return;
+        }
+        if (read !== null && "view" in read) {
+          tlView.val = read.view;
+          tlRev.val += 1;
+          timelineReadView();
+          return;
+        }
+      }
       const scope = timelineOpeningScope();
       if (scope === null) tlNothing.val = true;
       else void timelineFit(scope);
@@ -8545,7 +8589,7 @@
 
     // A chip's shortcut: the view fitted to the scope's records, its extent
     // read once and kept.
-    async function timelineFit(scope) {
+    async function timelineFit(scope, keepView = false) {
       tlScope.val = scope;
       tlNothing.val = false;
       tlPicker.val = null;
@@ -8565,10 +8609,38 @@
         tlRev.val += 1;
       }
       if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
-      if (extent === null || extent.error !== undefined) return;
+      if (extent === null || extent.error !== undefined || keepView) return;
       tlView.val = L.timelineFitView(L.timelineExtentAt(extent, Date.now()));
+      store.fitView = tlView.val;
       timelineReadView();
     }
+
+    // The Timeline's address says what is on show: replaced, never pushed,
+    // at most four times a second, the last of a burst always written.
+    const TL_ADDRESS_EVERY_MS = 250;
+    let tlAddressAt = Number.NEGATIVE_INFINITY;
+    let tlAddressTimer = null;
+    const tlAddressWrite = () => {
+      clearTimeout(tlAddressTimer);
+      tlAddressTimer = null;
+      if (state.route.page !== "workspace" || state.route.timeline !== true || state.route.projectKey !== tl.projectKey) return;
+      const view = tlView.rawVal;
+      const scope = tlScope.rawVal;
+      const fitted = scope !== null && view !== null && (view === tl.fitView || tlIsFitted(view, tlScopeExtent()));
+      const search = L.timelineAddressOf({ view, scope, fitted });
+      if (search === "" || search === location.search) return;
+      tlAddressAt = performance.now();
+      history.replaceState(history.state, "", `${location.pathname}${search}`);
+    };
+    const tlAddressSoon = () => {
+      if (tlAddressTimer !== null) return;
+      tlAddressTimer = setTimeout(tlAddressWrite, Math.max(0, TL_ADDRESS_EVERY_MS - (performance.now() - tlAddressAt)));
+    };
+    van.derive(() => {
+      void tlView.val;
+      void tlScope.val;
+      tlAddressSoon();
+    });
 
     // Read what the view shows, and half its width either side, that has not
     // been asked for yet.
@@ -8697,6 +8769,7 @@
         tl.ahead = { since: tl.knownUntil ?? now, until: reach, status: "read" };
         tl.asked.push(tl.ahead);
       } else tl.ahead.until = Math.max(tl.ahead.until, reach);
+      if (tl.fitView === view) tl.fitView = next;
       tlView.val = next;
       timelineReadView();
     }
@@ -9009,19 +9082,22 @@
     const TL_FOLDED_ROOM_PX = 34;
     const TimelineProjectName = (p) => {
       if (p.projectKey !== undefined) {
-        const said = `${p.address}: open ${p.project}'s Timeline`;
-        const href = `/p/${encodeURIComponent(p.projectKey)}/timeline`;
+        const said = `${p.address}: open ${p.project}'s Timeline at this stretch`;
+        const pathname = `/p/${encodeURIComponent(p.projectKey)}/timeline`;
+        // The stretch on show goes with it.
+        const v = tlView.rawVal;
+        const search = v === null ? "" : `?since=${Math.round(v.since)}&until=${Math.round(v.until)}`;
         return a(
           {
             "data-testid": "timeline-project-name",
             class: "app-tl-project-name app-tl-project-link",
-            href,
+            href: `${pathname}${search}`,
             title: said,
             "aria-label": said,
             onclick: (e) => {
               if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
               e.preventDefault();
-              navigate(href);
+              navigate(pathname, search);
             },
           },
           span({ class: "app-tl-project-mark", "aria-hidden": "true" }, "↗"),
@@ -9425,16 +9501,53 @@
       true,
     );
 
-    // A run opens in Runs, a cycle in Workflow.
-    const tlOpenRun = (r) => {
+    // A run opens in Runs, a cycle in Workflow; the page opened keeps, in its
+    // history entry, the spot the Timeline was left at, so that ← timeline,
+    // after a reload too, returns to it: the time and zoom, the scope, the
+    // lanes' scroll and where the line was put. The switches and the folded
+    // lanes are this browser's, and stay as they were.
+    // ← timeline, on the page a run or a cycle was opened on from the
+    // Timeline: back to the spot it was left at.
+    const TimelineBack = (tab) => () => {
+      const back = tlBack.val;
+      if (back === null || back.tab !== tab || state.workspaceTab !== tab || state.route.projectKey !== back.projectKey || state.route.overlay !== undefined) {
+        return span({ "aria-hidden": "true" });
+      }
+      return button(
+        {
+          "data-testid": "timeline-back",
+          class: "app-chip app-tl-back",
+          onclick: () => {
+            tlComingBack = back;
+            navigate(`/p/${encodeURIComponent(back.projectKey)}/timeline`, L.timelineAddressOf({ view: back.view, scope: back.scope, fitted: false }));
+            queueMicrotask(timelineEnsure);
+          },
+        },
+        "← timeline",
+      );
+    };
+    const tlSpotLeft = (tab) => {
+      tlAddressWrite();
+      const put = tlLinePutAt();
+      return { projectKey: tl.projectKey, tab, view: tlView.rawVal, scope: tlScope.rawVal, line: put, scroll: tlRoomTop };
+    };
+    const tlLeaveFor = (tab) => {
+      const back = tlSpotLeft(tab);
       tlCardHide();
-      selectWorkspaceTab("Runs");
-      return r;
+      selectWorkspaceTab(tab);
+      history.replaceState({ ...(history.state ?? {}), timelineBack: back }, "", location.pathname + location.search);
+      tlBack.val = back;
+    };
+    const tlOpenRun = (r) => {
+      tlLeaveFor("Runs");
+      setTimeout(() => {
+        const card = Array.from(document.querySelectorAll('[data-testid="event-card"]')).find((el) => el.getAttribute("data-run-id") === r.id);
+        card?.scrollIntoView?.({ block: "center" });
+      }, 0);
     };
     const tlOpenCycle = (c) => {
-      tlCardHide();
-      selectWorkspaceTab("Workflow");
-      return c;
+      tlLeaveFor("Workflow");
+      revealCycleRow(c.cycleId, c.cr);
     };
     // What each kind of mark's card says.
     const tlPlural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -11107,7 +11220,8 @@
         return div({ "data-testid": "timeline-nothing", class: "app-empty" }, "Nothing on record yet: no CR is in progress and no wave is planned.");
       }
       const scope = tlScope.val;
-      if (scope === null) return div({ class: "app-empty" }, "reading where the work is…");
+      // A stretch opened by its address stands with no scope lit.
+      if (scope === null) return tlView.val === null ? div({ class: "app-empty" }, "reading where the work is…") : TimelineChart(tlView.val);
       const extent = tl.extents.get(tlScopeQuery(scope));
       if (extent === null) {
         return div({ "data-testid": "timeline-empty", class: "app-empty" }, `Nothing on record for ${tlScopeWords(scope)} yet.`);
@@ -13632,7 +13746,7 @@
     };
 
     const WorkflowPanel = () =>
-      div({ class: greyed("app-center") }, WorkflowFeed());
+      div({ class: greyed("app-center") }, TimelineBack("Workflow"), WorkflowFeed());
 
     // CR-CRU-016 §S1 (C5) — the workspace detail: run-overlay wraps the
     // detail header AND the detail's own scroller, so the header (back chip ·
