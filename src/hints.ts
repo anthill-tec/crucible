@@ -724,6 +724,29 @@ export const projectMetadataHints = {
 };
 
 /**
+ * A project's goals: the refusals of a goals write and read, each with the
+ * client command that fixes it. Reading needs no role; registering, changing
+ * and withdrawing are an orchestrator's.
+ */
+export const goalHints = {
+  notOrchestrator: (agentId: string, role: string | undefined, required: string): string[] => [
+    reDeclareRole(agentId, role, required),
+    `a goal's registration, change and withdrawal are orchestrator work: goal --id <goal> --promise "<words>" --agent <orchestrator> requires it, while goal alone only reads and needs no role`,
+    "an agent already exercising a TDD role should hand the write to its orchestrator rather than re-declaring its own role",
+  ],
+  /** A write refused by a field: the command that writes a goal, and the read of what stands. */
+  input: [
+    `goal --id <goal> --promise "<words>" --agent <orchestrator> — a promise is one line of 1 to 200 characters, what belongs under it one line of 1 to 400, and a goal's id the word its CRs name`,
+    "goal — the project's goals as they stand, and the ones its CRs name that nobody registered",
+  ],
+  /** A goal the project never registered: withdrawn, or read when no CR names it either. */
+  unknownGoal: (id: string): string[] => [
+    `goal --id ${JSON.stringify(id)} --promise "<words>" --agent <orchestrator> — register it first`,
+    "goal — the project's goals as they stand, and the ones its CRs name that nobody registered",
+  ],
+};
+
+/**
  * CR-CRU-098 §S2/AC5 — the `next` pointer's state-derived `help[]`, authored
  * by the server beside the answer it rides (`src/next.ts`). Ported VERBATIM
  * from the client's `_next_start_help`, `_hold_help` and `_drained_help`: the

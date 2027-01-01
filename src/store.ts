@@ -90,6 +90,17 @@ import { QUOTA_INDEXES, QUOTA_TABLES, createQuotaTables, readQuotaPlans, writeQu
 import type { QuotaPlanRead, QuotaReport } from "./plan-quota.ts";
 import { budgetRows, createWaveBudgetsTable, deleteProjectWaveBudgets, writeBudget } from "./wave-budgets.ts";
 import type { StoredBudgetRow } from "./wave-budgets.ts";
+import {
+  GOALS_INDEXES,
+  GOALS_TABLES,
+  createGoalsTables,
+  deleteProjectGoals,
+  goalJournal,
+  goalRow,
+  goalRows,
+  writeGoal,
+} from "./goals.ts";
+import type { Goal, GoalJournalRow, GoalWrite, GoalWriteOutcome } from "./goals.ts";
 import type {
   AgentSession,
   SessionCostFacts,
@@ -3789,6 +3800,16 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       return !tableExists(db, "sandesh_messages") || indexExists(db, SANDESH_REPLY_INDEX);
     },
   },
+  {
+    description:
+      "project_goals + project_goal_journal: a project's goals, each with its promise and what belongs under it, as they stand and every change to them, whole, with its author and time (CREATEs, with their indexes by project and goal; no row changes)",
+    apply(db) {
+      createGoalsTables(db);
+    },
+    satisfiedBy(db) {
+      return GOALS_TABLES.every((table) => tableExists(db, table)) && GOALS_INDEXES.every((index) => indexExists(db, index));
+    },
+  },
 ];
 
 /** A plan's cycles, found by the plan. */
@@ -4608,6 +4629,9 @@ export class Store {
     // base pass as the migration step's.
     createWaveBudgetsTable(this.db);
     createQuotaTables(this.db);
+    // A project's goals and their journal, by the same base pass as the
+    // migration step's.
+    createGoalsTables(this.db);
     // A plan's cycles by the plan, by the same base pass as the migration step's.
     this.db.exec(PLAN_CYCLES_PLAN_INDEX_DDL);
   }
@@ -4924,6 +4948,8 @@ export class Store {
       deleteProjectInteractions(this.db, key);
       // Its waves' budget journal: not a reported count.
       deleteProjectWaveBudgets(this.db, key);
+      // Its goals and their journal: not a reported count.
+      deleteProjectGoals(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
     })();
     // Emitted only after the transaction COMMITS — a rolled-back teardown
@@ -5094,6 +5120,30 @@ export class Store {
     budget: { release: string; wave: string; usd: number | null; author: string },
   ): boolean {
     return writeTransaction(this.db, () => writeBudget(this.db, projectKey, { ...budget, at: Date.now() }))();
+  }
+
+  // ── A project's goals (records: only the project's deletion removes them) ──
+
+  /** Every goal of the project, withdrawn ones too, in the order first registered. */
+  listGoals(projectKey: string): Goal[] {
+    return goalRows(this.db, projectKey);
+  }
+
+  /** One goal of the project with its journal, newest last; undefined when never registered. */
+  getGoal(projectKey: string, id: string): { goal: Goal; journal: GoalJournalRow[] } | undefined {
+    const goal = goalRow(this.db, projectKey, id);
+    return goal === undefined ? undefined : { goal, journal: goalJournal(this.db, projectKey, id) };
+  }
+
+  /**
+   * Register, change or withdraw a goal, journalled with its author and the
+   * time now, in one transaction. A change is told on the live feed as the
+   * queue's is, once it commits.
+   */
+  writeGoal(projectKey: string, write: GoalWrite, author: string): GoalWriteOutcome {
+    const outcome = writeTransaction(this.db, () => writeGoal(this.db, projectKey, write, author, Date.now()))();
+    if ("changed" in outcome && outcome.changed) this.emit("events", projectKey);
+    return outcome;
   }
 
   // ── Plan quota (records: board-wide; a project's deletion keeps them) ──
