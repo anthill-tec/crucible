@@ -34,6 +34,7 @@ Invocation:
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -42,6 +43,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from tests.client import client_fleet_envelope_census_helpers as census
 from tests.client.command_walk import (
@@ -112,7 +114,13 @@ class SessionHeldWalk(ClientWalk):
         return super().read_stood_in(state, ctx, command, argv)
 
     def hold_sessions(self, ctx):
-        key = ctx["key"]
+        # The project the folder's `.env` names now: a fresh state's
+        # `project-create`, run as printed, brings the folder onto a project
+        # of its own.
+        env = Path(ctx["dir"]) / ".env"
+        named = re.search(r"^CRUCIBLE_PROJECT_KEY=(\S+)", env.read_text(encoding="utf-8"),
+                          re.M) if env.exists() else None
+        key = named.group(1) if named else ctx["key"]
         for agent, role in ((ORCHESTRATOR, "ORCHESTRATOR"), (AGENT, "RED")):
             listed = self.board.http(f"/api/v2/projects/{key}/sessions?newestOf={agent}")
             sessions = listed.get("sessions") or []
