@@ -9,8 +9,10 @@
 // A word is the text of a part that says something in the chart, its box the
 // union of its text's boxes, read with a Range: a part whose word is left out
 // draws no text and has none. A box on a lane is the part's own box. What the
-// cursor on a box says is the browser's own tooltip: the `title` of the box,
-// or of the nearest part around it that has one.
+// cursor on a box says is its mark's card, which says what the mark's
+// `aria-label` says: the `title` or the `aria-label` of the box, or of the
+// nearest part around it that has one. An event is an icon that draws no
+// words: its box is the icon's own, and its words are in its card.
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
 import { answerTimeline, fileQueue, overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
@@ -68,12 +70,12 @@ function readLaneBoxes(testids: string[]): LaneBox[] {
               : { left: Math.min(text.left, r.left), right: Math.max(text.right, r.right), top: Math.min(text.top, r.top), bottom: Math.max(text.bottom, r.bottom) };
         }
       }
-      const titled = el.closest("[title]");
+      const titled = el.closest("[title], [aria-label]");
       out.push({
         testid,
         box: { left: b.left, right: b.right, top: b.top, bottom: b.bottom },
         text,
-        cursorSays: titled?.getAttribute("title") ?? "",
+        cursorSays: titled?.getAttribute("title") ?? titled?.getAttribute("aria-label") ?? "",
       });
     }
   }
@@ -278,20 +280,45 @@ function readLines(): Array<{ what: string; box: Box }> {
   return out;
 }
 
-Step("no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag", async ({ page }) => {
+/** The events' icons, each its own box. Self-contained: it runs in the page. */
+function iconBoxes(): Array<{ what: string; id: string; box: Box }> {
+  const out: Array<{ what: string; id: string; box: Box }> = [];
+  for (const testid of ["timeline-event", "timeline-gate", "timeline-flags"]) {
+    document.querySelectorAll(`[data-testid="${testid}"]`).forEach((el) => {
+      const b = el.getBoundingClientRect();
+      const id = el.getAttribute("data-event-id") ?? el.getAttribute("data-gate-id") ?? el.getAttribute("data-at") ?? "";
+      out.push({ what: testid, id, box: { left: b.left, right: b.right, top: b.top, bottom: b.bottom } });
+    });
+  }
+  return out;
+}
+
+/** The card the pointer on `selector` gives: its text, once it stands. */
+async function cardUnder(page: Page, selector: string): Promise<string> {
+  const card = page.locator('[data-testid="timeline-card"]:not([hidden])');
+  // The pointer off the chart first, so no other mark's card still stands.
+  await page.mouse.move(2, 2);
+  await expect(card).toHaveCount(0);
+  await page.locator(selector).hover();
+  await expect(card).toHaveCount(1);
+  return (await card.textContent()) ?? "";
+}
+
+Step("no cycle's line nor merge's line runs through the words of a shape, a CR's name or an event's icon", async ({ page }) => {
   await expect(page.getByTestId("timeline-view")).toBeVisible();
   const lines = await page.evaluate(readLines);
   const drawn = await page.locator('[data-testid="timeline-cycle"], [data-testid="timeline-merge"]').count();
   expect(drawn, "cycles or merges are drawn").toBeGreaterThan(0);
   expect(new Set(lines.map((l) => l.what)).size, "each cycle and merge draws its line as a box of its own").toBe(drawn);
   const words: Array<{ what: string; box: Box }> = [];
-  for (const testid of ["timeline-cr-work", "timeline-cr-name", "timeline-event", "timeline-gate"]) {
+  for (const testid of ["timeline-cr-work", "timeline-cr-name"]) {
     const found = await page.evaluate(textBoxes, { testid, attr: "data-testid" });
     found.forEach((w, i) => {
       if (w.box !== null) words.push({ what: `${testid} #${String(i)}`, box: w.box });
     });
   }
-  expect(words.length, "words are drawn").toBeGreaterThan(0);
+  for (const icon of await page.evaluate(iconBoxes)) words.push({ what: `${icon.what} ${icon.id}`, box: icon.box });
+  expect(words.length, "words or icons are drawn").toBeGreaterThan(0);
   for (const l of lines) for (const w of words) expect(overlap(l.box, w.box), `${l.what}'s line runs through ${w.what}'s words`).toBe(false);
 });
 
@@ -304,19 +331,15 @@ Step("I turn the Timeline's events on", async ({ page }) => {
   await expect(events).toHaveAttribute("aria-pressed", "true");
 });
 
-Step("each flag's words stand above the orchestrator's spend, never over it", async ({ page }) => {
+Step("each event's icon stands above the orchestrator's spend, never over it", async ({ page }) => {
   await expect(page.getByTestId("timeline-gate").first()).toBeVisible();
   const spend = page.locator('[data-testid="timeline-lane"][data-lane^="orchestrator:"] [data-testid="timeline-spend"]');
   await expect(spend, "the orchestrator's spend is drawn once").toHaveCount(1);
   const s = (await spend.boundingBox())!;
   const top = s.y;
-  const flags: Array<{ what: string; box: Box }> = [];
-  for (const testid of ["timeline-event", "timeline-gate"]) {
-    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
-    for (const f of found) if (f.box !== null) flags.push({ what: `${testid} ${f.id}`, box: f.box });
-  }
-  expect(flags.length, "the flags say their words").toBeGreaterThan(0);
-  for (const f of flags) expect(f.box.bottom, `${f.what}'s words stand above the orchestrator's spend`).toBeLessThanOrEqual(top + 1);
+  const icons = (await page.evaluate(iconBoxes)).filter((i) => i.box.right > i.box.left);
+  expect(icons.length, "the events' icons are drawn").toBeGreaterThan(0);
+  for (const i of icons) expect(i.box.bottom, `${i.what} ${i.id}'s icon stands above the orchestrator's spend`).toBeLessThanOrEqual(top + 1);
 });
 
 // ── records of their own, answered on the reused fit steps' names ───────────────────
@@ -462,37 +485,33 @@ Step("the merge near the view's left edge is named to the right of its line, who
   expect(name.box!.right, "its name is inside the view").toBeLessThanOrEqual(v.right + 1);
 });
 
-Step("each flag near an edge says its words whole inside the view, on the side of its line away from that edge", async ({ page }) => {
+Step("each event's icon near an edge stands whole inside the view, over its own time, and its card says its words whole", async ({ page }) => {
   const v = await viewOf(page);
-  for (const [flag, side] of [
-    [FLAG_LEFT, "left"],
-    [FLAG_RIGHT, "right"],
+  for (const [flag, side, text] of [
+    [FLAG_LEFT, "left", "which cap holds for the docs"],
+    [FLAG_RIGHT, "right", "the docs go to Mainline next"],
   ] as const) {
     const selector = `[data-testid="timeline-event"][data-event-id="${String(flag.id)}"]`;
-    await expect(page.locator(selector), `the flag near the ${side} edge is drawn`).toHaveCount(1);
+    await expect(page.locator(selector), `the icon near the ${side} edge is drawn`).toHaveCount(1);
     const line = xOf(v, flag.at);
-    const words = await page.evaluate(wordsOfOne, selector);
-    expect(words.box, `the flag near the ${side} edge says its words`).not.toBeNull();
-    expect(words.box!.left, `the flag near the ${side} edge says its words inside the view`).toBeGreaterThanOrEqual(v.x - 1);
-    expect(words.box!.right, `the flag near the ${side} edge says its words inside the view`).toBeLessThanOrEqual(v.right + 1);
-    if (side === "left") expect(words.box!.left, "near the left edge, its words stand to the right of its line").toBeGreaterThanOrEqual(line - 2);
-    else expect(words.box!.right, "near the right edge, its words stand to the left of its line").toBeLessThanOrEqual(line + 2);
+    const icon = (await page.evaluate(iconBoxes)).find((i) => i.what === "timeline-event" && i.id === String(flag.id))!;
+    expect(icon.box.left, `the icon near the ${side} edge stands inside the view`).toBeGreaterThanOrEqual(v.x - 1);
+    expect(icon.box.right, `the icon near the ${side} edge stands inside the view`).toBeLessThanOrEqual(v.right + 1);
+    expect(icon.box.left <= line + 1 && icon.box.right >= line - 1, `the icon near the ${side} edge stands over its own time`).toBe(true);
+    expect(await cardUnder(page, selector), `the card of the icon near the ${side} edge says its words`).toContain(text);
+    await page.mouse.move(2, 2);
   }
-  // No other flag's words run out of the view either (the one too long for either side has a step of its own).
-  for (const testid of ["timeline-event", "timeline-gate"]) {
-    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
-    for (const f of found) {
-      if (f.box === null || (testid === "timeline-event" && f.id === String(FLAG_LONG.id))) continue;
-      expect(f.box.left, `${testid} ${f.id}'s words are inside the view`).toBeGreaterThanOrEqual(v.x - 1);
-      expect(f.box.right, `${testid} ${f.id}'s words are inside the view`).toBeLessThanOrEqual(v.right + 1);
-    }
+  // No other icon leaves the view either.
+  for (const i of await page.evaluate(iconBoxes)) {
+    expect(i.box.left, `${i.what} ${i.id} is inside the view`).toBeGreaterThanOrEqual(v.x - 1);
+    expect(i.box.right, `${i.what} ${i.id} is inside the view`).toBeLessThanOrEqual(v.right + 1);
   }
 });
 
-Step("the flag too long for either side draws no words, and the cursor on it says them", async ({ page }) => {
+Step("the event of the longest words draws none beside its icon, and its card says them whole", async ({ page }) => {
   const selector = `[data-testid="timeline-event"][data-event-id="${String(FLAG_LONG.id)}"]`;
-  await expect(page.locator(selector), "the long flag is drawn").toHaveCount(1);
+  await expect(page.locator(selector), "the long event's icon is drawn").toHaveCount(1);
   const words = await page.evaluate(wordsOfOne, selector);
-  expect(words.box, "a flag too long for either side of its line draws no words").toBeNull();
-  expect(words.cursorSays, "the cursor on it says its words").toContain(LONG_TEXT);
+  expect(words.box, "an icon draws no words").toBeNull();
+  expect(await cardUnder(page, selector), "its card says its words whole").toContain(LONG_TEXT);
 });

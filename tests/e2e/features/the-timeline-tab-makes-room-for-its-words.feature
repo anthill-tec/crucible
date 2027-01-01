@@ -7,12 +7,13 @@ Feature: the Timeline tab makes room for its words
   its row wraps by itself: the chips and the zoom buttons keep their places;
   fitted to a release, only the summary wraps, the chips and now →, −, + and
   fit keeping the first row. No line is drawn through words: a merge's line and
-  a cycle's cross no shape's words, no CR's name and no flag's, and no word on
+  a cycle's cross no shape's words, no CR's name and no event's icon, and no word on
   a lane (not started, idle, done, a run's words, a spend point's), at every
-  zoom. A flag stands above its orchestrator's spend, never over it. A merge's
-  name or a flag that would leave the view at its left stands to the right of
-  its line, and at its right to the left; one too long for both is left out,
-  and the cursor on it says it.
+  zoom. A merge's
+  name that would leave the view at its left stands to the right of its line,
+  and at its right to the left. An event is an icon that draws no words: it
+  stands above its orchestrator's spend, whole inside the view over its own
+  time, and its card says its words whole.
 
   The project, its release, its CRs, the page and the board are the real ones.
   The timeline's two reads are answered in the board's own shape from fixed
@@ -56,25 +57,25 @@ Feature: the Timeline tab makes room for its words
     And the viewport is 1440x900
     When I open the Timeline's address for that project
     And I fit the timeline to the release
-    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag
+    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or an event's icon
 
-  Scenario: with events on, no cycle's line runs through a flag's words
+  Scenario: with events on, no cycle's line runs through an event's icon
     Given a project named "Timeline Flag Lines Project" is registered
     And its release holds the CRs whose work the timeline draws
     And the viewport is 1440x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
     And I turn the Timeline's events on
-    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag
+    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or an event's icon
 
-  Scenario: with events on, the flags stand above the orchestrator's spend, never over it
+  Scenario: with events on, the events' icons stand above the orchestrator's spend, never over it
     Given a project named "Timeline Flag Spend Project" is registered
     And its release holds the CRs whose work the timeline draws
     And the viewport is 1440x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
     And I turn the Timeline's events on
-    Then each flag's words stand above the orchestrator's spend, never over it
+    Then each event's icon stands above the orchestrator's spend, never over it
 
   Scenario: fitted to a CR, no cycle's line runs through a word on a lane
     Given a project named "Timeline Lane Words Fit Project" is registered
@@ -114,15 +115,15 @@ Feature: the Timeline tab makes room for its words
       | 1280  |
       | 1440  |
 
-  Scenario Outline: at <width> wide, a flag near the view's edges stays inside the view, and one too long for either side is left out and said under the cursor
+  Scenario Outline: at <width> wide, an event's icon near the view's edges stands whole inside the view, and each card says its words whole
     Given a project named "Timeline Edge Flags <width> Project" is registered
     And its release holds the CRs whose work the timeline draws, with a merge and flags near the edges of the CR in progress's fit and a flag too long for either side
     And the viewport is <width>x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
     And I turn the Timeline's events on
-    Then the flag too long for either side draws no words, and the cursor on it says them
-    And each flag near an edge says its words whole inside the view, on the side of its line away from that edge
+    Then the event of the longest words draws none beside its icon, and its card says them whole
+    And each event's icon near an edge stands whole inside the view, over its own time, and its card says its words whole
 
     Examples:
       | width |
