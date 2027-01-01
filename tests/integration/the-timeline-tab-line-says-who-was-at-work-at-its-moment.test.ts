@@ -19,7 +19,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
-import { NOW, T, TIMELINE_PATH, all, choose, defaultBoard, mountTimeline, says, timelinePane, type TimelineBoard } from "../helpers/timeline-tab-board";
+import { NOW, T, TIMELINE_PATH, all, choose, defaultBoard, mountTimeline, says, timelinePane, zoomButton, type TimelineBoard } from "../helpers/timeline-tab-board";
+import { actThenSettle } from "../helpers/ui-mount";
 import { DAY, MINUTE, ORCH_LANE, billed, clockIn, dayIn } from "../helpers/timeline-tab-records";
 import { dragHandle, hover, leave, lineLabel, measureTheView } from "../helpers/timeline-line";
 
@@ -180,5 +181,24 @@ describe("for a wave or a release, the label counts the CRs at work and says whi
     await hover(T - DAY - 6 * 60 * MINUTE);
     expect(inLabel("timeline-line-crs").map((c) => c.getAttribute("data-count"))).toEqual(["0"]);
     expect(inLabel("timeline-line-cr")).toEqual([]);
+  });
+});
+
+describe("a lane with nothing to say at the line's moment is left out of the label", () => {
+  // CR-C zoomed out until the view holds the hours before it: at T − 6 h no
+  // role of CR-C has begun within the CR, so none has a word there; the
+  // orchestrator, open since T − 2 d, is at work and is named.
+  test("far out before the CR, the label names the orchestrator at work and no role without a word, and says no dash", async () => {
+    await open();
+    for (let i = 0; i < 6 && all("timeline-view")[0]!.getAttribute("data-since") !== null && Number(all("timeline-view")[0]!.getAttribute("data-since")) > T - 8 * 60 * MINUTE; i++) {
+      await actThenSettle(() => zoomButton("out").click());
+    }
+    const moment = T - 6 * 60 * MINUTE;
+    await hover(moment);
+    expect(theTime()).toContain(clockIn(moment));
+    expect(named(), "only the lanes with something to say").toEqual([ORCH_LANE]);
+    for (const item of inLabel("timeline-line-lane")) expect(says(item), "no lane says a dash").not.toMatch(/—/);
+    expect(says(lineLabel())).not.toContain("—");
+    expect(notNamed(), "none left out is counted as more").toBe(0);
   });
 });
