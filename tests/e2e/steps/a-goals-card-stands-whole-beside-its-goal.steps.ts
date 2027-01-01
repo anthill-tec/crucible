@@ -266,10 +266,10 @@ Step("an open goal and its card are framed in orange", async ({ page }) => {
 // ── the phone ────────────────────────────────────────────────────────────
 
 Step("the Roadmap's cards name no goal", async ({ page }) => {
-  await expect(page.getByTestId("roadmap-row")).toHaveCount(FILINGS.length);
-  await expect(page.locator('[data-testid="roadmap-row"] [data-testid="goal-button"]')).toHaveCount(0);
+  await expect(page.getByTestId("roadmap-cr-card")).toHaveCount(FILINGS.length);
+  await expect(page.locator('[data-testid="roadmap-cr-card"] [data-testid="goal-button"]')).toHaveCount(0);
   const shown = await page
-    .locator('[data-testid="roadmap-row"]')
+    .locator('[data-testid="roadmap-cr-card"]')
     .evaluateAll((rows) => rows.map((r) => (r as HTMLElement).innerText));
   for (const goal of GOALS) expect(shown.some((text) => text.includes(goal.goal)), `a card names ${goal.goal}`).toBe(false);
 });
