@@ -59,7 +59,7 @@
 // window's left, VIEW_WIDTH px wide (happy-dom lays nothing out), so a pointer
 // at clientX x is over the moment since + (x − VIEW_LEFT) / VIEW_WIDTH of the
 // view's stretch.
-import { actThenSettle } from "./ui-mount";
+import { actThenSettle, undoAtUnmount } from "./ui-mount";
 import { all, numberAttr, timelinePane, view } from "./timeline-tab-board";
 import { ZONE } from "./timeline-tab-records";
 
@@ -76,15 +76,21 @@ function box(left: number, top: number, width: number, height: number): DOMRect 
 /**
  * Measure timeline-view as VIEW_LEFT / VIEW_WIDTH say, every other element as
  * happy-dom does. Call in mountTimeline's `beforeBoot`: the window is up, the
- * page not yet; it goes with the window at unmount.
+ * page not yet. The prototype is happy-dom's, shared by every window of the
+ * run, so the measure is taken off again at unmount.
  */
 export function measureTheView(): void {
   const proto = (globalThis as unknown as { HTMLElement: { prototype: { getBoundingClientRect: (this: Element) => DOMRect } } }).HTMLElement.prototype;
+  const before = Object.getOwnPropertyDescriptor(proto, "getBoundingClientRect");
   const own = proto.getBoundingClientRect;
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
     if (this.getAttribute("data-testid") === "timeline-view") return box(VIEW_LEFT, VIEW_TOP, VIEW_WIDTH, VIEW_HEIGHT);
     return own.call(this);
   };
+  undoAtUnmount(() => {
+    if (before === undefined) delete (proto as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+    else Object.defineProperty(proto, "getBoundingClientRect", before);
+  });
 }
 
 function one(testid: string, root: ParentNode = timelinePane()): HTMLElement {

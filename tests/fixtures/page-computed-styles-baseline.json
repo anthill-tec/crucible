@@ -2006,7 +2006,7 @@
       "selector": "[data-testid=\"workspace-timeline\"] [data-testid=\"pane-scroll\"]",
       "band": "desktop",
       "styles": {
-        "display": "block",
+        "display": "flex",
         "box-sizing": "border-box",
         "position": "relative",
         "margin-top": "0px",

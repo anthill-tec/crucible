@@ -72,6 +72,13 @@
 //
 // The deadlines run on `performance.now()`, never `Date.now()`, so a test
 // that pins or moves the wall clock with `setSystemTime` cannot freeze them.
+//
+// WHAT OUTLIVES THE WINDOW IS UNDONE AT UNMOUNT. happy-dom's element classes
+// are its module's own, not the window's: `HTMLElement.prototype` and
+// `Element.prototype` are the same objects in every window this process
+// registers, so a measure a test puts on them stays for every later file in
+// the run. A helper that sets one hands its undo to `undoAtUnmount`, and
+// `unmountUi` runs every undo, last first, once the window is gone.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
@@ -234,14 +241,24 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
   await settleReads();
 }
 
+/** What the mounted window's helpers set that does not go with the window, each to be undone. */
+const undos: Array<() => void> = [];
+
+/** Undo `undo` at the next `unmountUi`: for what a mount sets that outlives its window (a prototype's measure). */
+export function undoAtUnmount(undo: () => void): void {
+  undos.push(undo);
+}
+
 /** Tear the mounted window down (its timers go with it). Safe to call twice.
- *  The mount is retired first: none of its reads answers from here on. */
+ *  The mount is retired first: none of its reads answers from here on. Then
+ *  what its helpers set beyond the window is undone, last first. */
 export async function unmountUi(): Promise<void> {
   if (currentReads !== null) {
     currentReads.retired = true;
     currentReads = null;
   }
   if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
+  while (undos.length > 0) undos.pop()!();
 }
 
 /** The answer a retired mount's read gets: none, so the old app never resumes. */

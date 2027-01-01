@@ -152,7 +152,6 @@ Releases before 0.3.0 are described only on GitHub Releases.
   nobody registered; `--id` reads one with its journal; `--promise` and `--under` register or change one, `--withdraw`
   withdraws it, with `--agent`. The queue names `goal` where a CR names a goal, and `cr-plan --goal` for a goal nobody
   registered names its registering; a project without goals sees none of it. The clients' contract is 3.6.0.
-||||||| 2add164f
 
 ### Changed
 

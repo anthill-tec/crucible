@@ -20,7 +20,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { IN_PROCESS_ORIGIN, bootInProcess } from "../helpers/run-stream-harness";
-import { mountUi, settleReads, unmountUi } from "../helpers/ui-mount";
+import { mountUi, settleReads, undoAtUnmount, unmountUi } from "../helpers/ui-mount";
 import { FakeEventSource, installEventSource, restoreEventSource } from "../helpers/stream-workspace-harness";
 import { restoreServerLimitsFixture, serverConfigDir } from "../helpers/server-limits-fixture";
 
@@ -81,6 +81,11 @@ function countOn(el: unknown): void {
   readsByCard.set(agent, (readsByCard.get(agent) ?? 0) + 1);
 }
 
+/** Put `desc` back as `proto`'s own `name` at unmount: happy-dom's prototypes outlive the window. */
+function restoreAtUnmount(proto: object, name: string, desc: PropertyDescriptor): void {
+  undoAtUnmount(() => Object.defineProperty(proto, name, desc));
+}
+
 /** Wrap every layout read of the window just registered, so a read on a card is counted. */
 function watchLayoutReads(): void {
   const boxGetters = [
@@ -95,6 +100,7 @@ function watchLayoutReads(): void {
     const desc = Object.getOwnPropertyDescriptor(proto, name)!;
     const get = desc.get;
     if (get === undefined) continue;
+    restoreAtUnmount(proto, name, desc);
     Object.defineProperty(proto, name, {
       ...desc,
       get(this: Element) {
@@ -105,6 +111,7 @@ function watchLayoutReads(): void {
   }
   for (const name of ["getBoundingClientRect", "getClientRects"] as const) {
     const original = Element.prototype[name] as (this: Element) => unknown;
+    restoreAtUnmount(Element.prototype, name, Object.getOwnPropertyDescriptor(Element.prototype, name)!);
     (Element.prototype as unknown as Record<string, unknown>)[name] = function (this: Element) {
       countOn(this);
       return original.call(this);
