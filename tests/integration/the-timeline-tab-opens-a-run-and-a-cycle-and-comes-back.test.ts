@@ -13,8 +13,9 @@
 //                          the Timeline, one, saying "← timeline"; a click
 //                          returns to the Timeline as it was left. None on a
 //                          page reached otherwise.
-//   the lanes' room        the nearest element holding every lane and every
-//                          lane's label: its `scrollTop` is the lanes' scroll.
+//   the lanes' room        `.app-tl-room`, the element that scrolls every
+//                          lane and every lane's label: its `scrollTop` is the
+//                          lanes' scroll.
 //   Runs                   the run's `event-card` (`data-run-id`), or its
 //                          drill-in (the address /p/<key>/run/<id>); its
 //                          cycle on show: an element of `data-cycle-id` the
@@ -95,13 +96,13 @@ async function open(storage: Record<string, string> = LAYERS, path = TIMELINE_PA
   await mountTimeline(board(), path, storage, measureTheView);
 }
 
-/** The nearest element holding every lane and every lane's label. */
+/** The element that scrolls the lanes and their labels: the lanes' room, `.app-tl-room`, holding every lane and every lane's label. */
 function lanesRoom(): HTMLElement {
   const parts = [...all("timeline-lane"), ...all("timeline-lane-label")];
   expect(parts.length).toBeGreaterThan(1);
-  let room: HTMLElement | null = parts[0]!.parentElement;
-  while (room !== null && !parts.every((p) => room!.contains(p))) room = room.parentElement;
-  expect(room, "a part holds the lanes and their labels").not.toBeNull();
+  const room = parts[0]!.closest<HTMLElement>(".app-tl-room");
+  expect(room, "the lanes' room holds the first lane").not.toBeNull();
+  expect(parts.every((p) => room!.contains(p)), "the lanes' room holds every lane and every lane's label").toBe(true);
   return room!;
 }
 
