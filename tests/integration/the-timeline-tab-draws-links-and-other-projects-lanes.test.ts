@@ -107,6 +107,7 @@ import {
   type LinkMessageRec,
 } from "../helpers/timeline-links-records";
 import { FAR_QUEUE, R0, farExtents, farRecords } from "../helpers/timeline-far-release";
+import { FSI, PDI, stripIsolates } from "../helpers/timeline-isolated-text";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -690,7 +691,9 @@ describe("arrows both ways between the same two lanes are one arrow with a head 
 
   test("its title says both numbers and names the lanes, then the first's time to the last's, then the subjects in time order, each with its direction", async () => {
     await openCrC(board(bothWaysScene()));
-    const title = linkAt(lane(GENESIS.address), 40 * MINUTE).getAttribute("aria-label") ?? "";
+    const said = linkAt(lane(GENESIS.address), 40 * MINUTE).getAttribute("aria-label") ?? "";
+    expect(said, "the address stands inside an isolate").toContain(`${FSI}${GENESIS.address}${PDI}`);
+    const title = stripIsolates(said);
     const first = title.indexOf(WAYS_ASK_A);
     expect(first, `the first subject is said: "${title}"`).toBeGreaterThan(0);
     const head = title.slice(0, first);
@@ -715,7 +718,9 @@ describe("arrows both ways between the same two lanes are one arrow with a head 
         [ORCH_LANE, "6"],
       ].sort(byLane),
     );
-    const title = group.getAttribute("aria-label") ?? "";
+    const said = group.getAttribute("aria-label") ?? "";
+    expect(said, "the address stands inside an isolate").toContain(`${FSI}${GENESIS.address}${PDI}`);
+    const title = stripIsolates(said);
     expect(title).toContain("6 to orch-1");
     expect(title).toContain(`6 to ${GENESIS.address}`);
     const named = Array.from({ length: 10 }, (_, i) => chat(i + 1));
@@ -822,7 +827,9 @@ describe("by keyboard, each arrow is a mark in the walk of marks, named in words
     await unfold();
     const asked = links().filter((l) => l.getAttribute("data-message") === "sandesh-store:1");
     expect(asked).toHaveLength(1);
-    const words = asked[0]!.getAttribute("aria-label") ?? "";
+    const said = asked[0]!.getAttribute("aria-label") ?? "";
+    expect(said, "the address stands inside an isolate").toContain(`${FSI}${GENESIS.address}${PDI}`);
+    const words = stripIsolates(said);
     expect(words.startsWith(`message from ${GENESIS.address} to `), words).toBe(true);
     expect(words).toContain("orch-1");
     expect(words.endsWith(` at ${clockIn(T + 15 * MINUTE)}: Is the board quick?`), words).toBe(true);
