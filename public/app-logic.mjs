@@ -2631,21 +2631,22 @@ export function timelineLaneOrder(lanes, began = new Map()) {
 
 /**
  * What a role's lane says within a scope `[first, last]` beyond its idle
- * spells: not started from the scope's start to its first session or its
- * first run there, whichever came first (the whole scope with neither), and
+ * spells, over all its sessions on record whichever CRs they belong to, so
+ * that it says one word at a time: not started from the scope's start to its
+ * first session or its first run there, whichever came first (the whole
+ * scope with neither; none once a session of it began before the scope), and
  * after its last session (the one that ended latest), done, abandoned or end
  * unknown as that session ended, to the scope's end. A session still running
  * claims nothing after it.
  */
 export function timelineLaneWords(sessions, scope, now, runs = []) {
-  const inScope = sessions.filter((s) => s.startedAt < scope.last && (s.endedAt ?? now) > scope.first);
   const runsIn = runs.filter((r) => r.at >= scope.first && r.at <= scope.last);
-  const began = Math.min(...inScope.map((s) => s.startedAt), ...runsIn.map((r) => r.at));
+  const began = Math.min(...sessions.map((s) => s.startedAt), ...runsIn.map((r) => r.at));
   if (!Number.isFinite(began)) return [{ word: "not-started", start: scope.first, end: scope.last }];
   const words = [];
-  if (began > scope.first) words.push({ word: "not-started", start: scope.first, end: began });
-  if (inScope.length === 0) return words;
-  const last = inScope.reduce((a, b) => ((b.endedAt ?? now) > (a.endedAt ?? now) ? b : a));
+  if (began > scope.first) words.push({ word: "not-started", start: scope.first, end: Math.min(began, scope.last) });
+  if (sessions.length === 0) return words;
+  const last = sessions.reduce((a, b) => ((b.endedAt ?? now) > (a.endedAt ?? now) ? b : a));
   const ENDS = { done: "done", abandoned: "abandoned", unknown: "end-unknown" };
   const word = ENDS[last.status];
   if (last.endedAt !== undefined && last.endedAt < scope.last && word !== undefined) {
@@ -3278,13 +3279,15 @@ export function timelineCrsAtWork(sessions, at, now) {
 /**
  * What a lane says at `at` within `scope`, in its own words: null while one
  * of its sessions in the scope is at work; else idle between two of them, or
- * its word then (not started, done, abandoned, end unknown).
+ * its word then (not started, done, abandoned, end unknown), its sessions
+ * after the scope's end counted, so a later one of another CR leaves it idle.
  */
 export function timelineLaneWordAt(sessions, scope, at, now, runs = []) {
   const inScope = sessions.filter((s) => s.startedAt < scope.last && (s.endedAt ?? now) > scope.first);
   if (timelineAtWork(inScope, at, now).length > 0) return null;
-  if (timelineIdleSpells(inScope, now).some((i) => at >= i.start && at < i.end)) return "idle";
-  const word = timelineLaneWords(inScope, scope, now, runs).find((w) => at >= w.start && at <= w.end);
+  const fromScope = sessions.filter((s) => (s.endedAt ?? now) > scope.first);
+  if (timelineIdleSpells(fromScope, now).some((i) => at >= i.start && at < i.end)) return "idle";
+  const word = timelineLaneWords(fromScope, scope, now, runs).find((w) => at >= w.start && at <= w.end);
   return word?.word ?? null;
 }
 
