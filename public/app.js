@@ -8365,8 +8365,10 @@
       // What lies ahead of the newest read while the view follows now: no
       // record yet, until a frame says one came.
       ahead: null,
-      // The mark the keyboard is on, by its key.
+      // The mark the focus is on, by its key, however it took it; and the one
+      // the arrows went to off the view, brought into sight once it is drawn.
       focusKey: null,
+      focusReveal: null,
       // The links drawn, as marks of the keyboard's walk on their receivers' lanes.
       linkMarks: [],
       flagMarks: [],
@@ -9620,6 +9622,13 @@
       if (mark === null) return;
       tlCard.focus = true;
       if (tlCardUp() && tlCard.mark === mark) return;
+      // The mark drawn again and its focus set back: its card, pinned or not,
+      // is the one standing, kept to its new self.
+      if (tlCardUp() && tlCard.mark !== null && !tlCard.mark.isConnected && tlCard.key === tlMarkKeyOf(mark)) {
+        tlCard.mark = mark;
+        tlCardPlace(mark);
+        return;
+      }
       tlCardShow(mark);
     };
     const tlCardBlur = (e) => {
@@ -10007,8 +10016,24 @@
       const width = view.until - view.since;
       const centre = mark.at > view.until ? mark.at : mark.end < view.since ? mark.end : mark.at;
       const since = centre - Math.floor(width / 2);
+      tl.focusReveal = mark.key;
       tlView.val = { since, until: since + width };
       timelineReadView();
+    };
+    // A mark that takes the focus, however it came (a click, Tab, focus(), the
+    // arrows), is the one the focus is on, and the view's one stop; the view
+    // itself taking it is on none.
+    const tlMarkFocus = (e) => {
+      const viewEl = e.currentTarget;
+      if (e.target === viewEl) {
+        tl.focusKey = null;
+        return;
+      }
+      const mark = e.target instanceof Element ? e.target.closest(TL_MARK_SELECTOR) : null;
+      if (mark === null || !viewEl.contains(mark)) return;
+      tl.focusKey = tlMarkKeyOf(mark);
+      for (const m of viewEl.querySelectorAll(TL_MARK_SELECTOR)) if (m !== mark && m.getAttribute("tabindex") === "0") m.setAttribute("tabindex", "-1");
+      mark.setAttribute("tabindex", "0");
     };
     const tlOnKeydown = (e) => {
       const viewEl = e.currentTarget;
@@ -10064,21 +10089,26 @@
       } else return;
       e.preventDefault();
     };
-    // The view's one stop: the mark the keyboard was on when drawn, else the
-    // first drawn; when the focus was in the view, it is kept there.
+    // The view's one stop: the mark the focus was on when drawn, else the
+    // first drawn. When the focus was in the view, it is set back on that
+    // mark, or, the mark gone, on the view itself, never on another mark; set
+    // back, it scrolls nothing, the lanes staying where the reader left them.
+    // A mark the arrows went to off the view alone is brought into sight.
     const tlSetStop = (viewEl, hadFocus, final) => {
       const marks = Array.from(viewEl.querySelectorAll(TL_MARK_SELECTOR));
       for (const m of marks) m.setAttribute("tabindex", "-1");
       const kept = marks.find((m) => tlMarkKeyOf(m) === tl.focusKey);
       const stop = kept ?? marks[0];
-      if (stop === undefined) return;
-      stop.setAttribute("tabindex", "0");
-      // Until the last slice is drawn, the mark the keyboard was on may be
+      if (stop !== undefined) stop.setAttribute("tabindex", "0");
+      // Until the last slice is drawn, the mark the focus was on may be
       // still to come.
       if (!hadFocus || (kept === undefined && !final)) return;
-      tl.focusKey = tlMarkKeyOf(stop);
+      const reveal = kept !== undefined && tl.focusReveal === tl.focusKey;
+      if (final || reveal) tl.focusReveal = null;
+      if (kept === undefined) tl.focusKey = null;
+      const target = kept ?? viewEl;
       const refocus = (again) => {
-        if (stop.isConnected) stop.focus();
+        if (target.isConnected) target.focus({ preventScroll: !reveal });
         else if (again) setTimeout(() => refocus(false), 0);
       };
       queueMicrotask(() => refocus(true));
@@ -11394,6 +11424,8 @@
           onpointerover: tlCardPointerOver,
           onpointerout: tlCardPointerOut,
           onkeydown: tlOnKeydown,
+          // It takes the focus when the mark that had it is drawn no more.
+          tabindex: "-1",
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
         // The line's label stays at the top of the lanes in sight as they scroll.
@@ -11402,6 +11434,7 @@
         overlaysEl,
         TimelineLine(view),
       );
+      viewEl.addEventListener("focus", tlMarkFocus, true);
       viewEl.addEventListener("focus", tlCardFocus, true);
       viewEl.addEventListener("blur", tlCardBlur, true);
       for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
