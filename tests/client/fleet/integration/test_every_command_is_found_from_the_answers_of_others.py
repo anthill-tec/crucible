@@ -36,6 +36,7 @@ Invocation:
         tests.client.fleet.integration.test_every_command_is_found_from_the_answers_of_others
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -47,6 +48,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from tests.client import TEST_INSTALL_CLIENTS
 from tests.client import client_fleet_envelope_census_helpers as census
 from tests.client.command_walk import (
     CLIENT_SCRIPTS,
@@ -474,6 +476,25 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                          if _agent_of(command.words) != caller]
                 self.assertGreater(len(found), 0, f"{stack}: an agent's orchestrator verb")
                 self.assertEqual(wrong, [], f"{len(wrong)} of {len(found)}:\n" + "\n".join(wrong))
+
+    def test_every_read_a_line_names_without_an_agent_answers_without_one_on_every_client(self):
+        # The reads' lines carry no `--agent` (`READS`): each, run by the walk
+        # as printed with no agent, is never refused for want of one.
+        spec = importlib.util.spec_from_file_location(
+            "walk_next_reads", TEST_INSTALL_CLIENTS / "_crucible_next.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for stack, walk in self.walks.items():
+            for verb in sorted(module.READS & set(walk.verbs)):
+                with self.subTest(client=stack, verb=verb):
+                    called = () if verb == HOME_VERB else (verb,)
+                    runs = [a for a in walk.answers if a.called[:1] == called
+                            and not any(w.split("=", 1)[0] == "--agent" for w in a.argv)]
+                    self.assertTrue(runs, f"{stack}: the walk ran `{verb}` with no --agent")
+                    wrong = [a.where() for a in runs if for_want_of_something(a)]
+                    self.assertEqual(wrong, [], f"{stack} `{verb}` needs --agent:\n"
+                                     + "\n".join(wrong))
 
     def test_a_tier_is_offered_only_where_the_project_declares_its_target(self):
         # The tiers the scratch projects declare no target for, by the
