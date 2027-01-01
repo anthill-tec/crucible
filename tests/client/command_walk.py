@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -753,6 +754,7 @@ class ClientWalk:
         self.refused_setups = []
         self.contexts = {}
         self.scratch = Path(tempfile.mkdtemp(prefix=f"command-walk-{stack}-"))
+        self._folder_lock = threading.Lock()
         self.seconds = 0.0
 
     # -- the project and the call ---------------------------------------------
@@ -774,8 +776,11 @@ class ClientWalk:
             raise SetupRefused(f"{self.stack}: the board created no project: {created!r}")
         key = created["project"]["key"]
         directory = census._make_project_dir(self.stack)
-        moved = self.scratch / f"project-{len(list(self.scratch.iterdir()))}"
-        shutil.move(str(directory), moved)
+        # The walk and a probe of the same walk may make a project at once:
+        # the folder is named and moved under one lock, so each has its own.
+        with self._folder_lock:
+            moved = self.scratch / f"project-{len(list(self.scratch.iterdir()))}"
+            shutil.move(str(directory), moved)
         lines = [f"CRUCIBLE_PROJECT_KEY={key}\n"]
         if self.stack == "arduino":
             lines.append(f"CRUCIBLE_PROJECT_NAME=walk-{label.replace(' ', '-')}\n")
