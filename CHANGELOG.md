@@ -142,6 +142,16 @@ Releases before 0.3.0 are described only on GitHub Releases.
   doing; for a wave or a release, which CRs were at work and with which roles. A row under the chart shows the line's day,
   hour and minute, and moves it: an arrow at each, a calendar for the day, an hour or a minute typed. A moment off the
   screen brings the view to it.
+- **A project registers what its goals mean** (CR-CRU-344). The board keeps each goal a CR names with its promise, in
+  one sentence, and what belongs under it: registered, changed and withdrawn by the orchestrator, read by anyone, each
+  change journalled whole with its author and time. A withdrawn goal stays on its CRs, said withdrawn; registered again, it
+  stands again. The same registration sent again changes nothing and says so. A promise holds up to 200 characters,
+  what belongs under it up to 400; longer, empty or of two lines is refused, never cut. A CR is never refused for its goal.
+  The store moves to schema version 38 on its first start, by itself; the step adds two tables.
+- **Every client keeps a project's goals with `goal`** (CR-CRU-344). Alone it lists them, and the goals CRs name that
+  nobody registered; `--id` reads one with its journal; `--promise` and `--under` register or change one, `--withdraw`
+  withdraws it, with `--agent`. The queue names `goal` where a CR names a goal, and `cr-plan --goal` for a goal nobody
+  registered names its registering; a project without goals sees none of it. The clients' contract is 3.6.0.
 ||||||| 2add164f
 
 ### Changed

@@ -1752,7 +1752,30 @@ or changed by it.
 
 **A project's goals.** An orchestrator registers a goal under the id its CRs
 name, with its promise in one sentence and what belongs under it, and can
-change and withdraw it; anyone reads them. On the board:
+change and withdraw it; anyone reads them. Every client does it with `goal`:
+
+```bash
+# every goal, and the goals CRs name that nobody registered (no --agent)
+.venv/bin/python clients/python-crucible.py goal
+# one goal whole, and its journal, newest last
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance
+# register, or change; --under alone changes what belongs under a registered one
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance \
+  --promise "The board shows what a project is doing, at a glance." \
+  --under "The Roadmap's table, the cards of a release." --agent <orchestrator>
+# withdraw it
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance --withdraw --agent <orchestrator>
+```
+
+A write's answer says `changed`, and its plain line is `goal: ok=True
+goal=<id> changed=<bool>`. A text that begins with a dash is given as
+`--promise=-5% …`. A write without `--agent`, `--withdraw` beside a text, or a
+text without `--id` is refused before anything is sent (exit 2); the board's
+refusals come through in its words (exit 1). The answers lead to it: the queue
+names `goal` where a CR names a goal, and `cr-plan --goal <id>` for a goal
+nobody registered names its registering, `goal --id <id> --promise "<words>"
+--agent <caller>`. `--fields author,at` and `--full` widen the listing as the
+queue's do. The same on the board's routes:
 
 ```bash
 # register, or change: `promise` the first time, then either may be left out

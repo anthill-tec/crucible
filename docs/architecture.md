@@ -81,6 +81,7 @@ flowchart LR
 | `clients/_crucible_run.py` | running the tests and filing them: one writer for each run | the core | shipped | [RUNBOOK](RUNBOOK.md) |
 | `clients/_crucible_session.py` | the session commands, `orchestrator-event`, `quota` | the core, the report's schema | 1.1.0 | [the dispatcher's contract](CONTRACT-dispatcher-and-crucible.md) §5 |
 | `clients/crucible-session-report.schema.json` | the form of a report, versioned | | 1.1.0 | the same |
+| `clients/_crucible_goal.py` | `goal`: a project's goals listed, one read with its journal, registered, changed and withdrawn; what the client refuses before sending. Which answers lead to it stands in `_crucible_next.py` | the core, `src/goals.ts`'s routes | 1.1.0 | the clients' contract, "The goal envelope"; CR-CRU-344 |
 | `clients/_crucible_project.py` | what a CR declares, project metadata, `activity` | the core | 1.1.0 (metadata shipped) | [agent activity](research/DN-crucible-agent-activity.md) |
 | `src/agent-sessions.ts` | sessions and their telemetry, when a silent one reads abandoned | `prices`, `session-cost` | 1.1.0 | agent activity §3, §4 |
 | `src/interactions.ts` | orchestrators' events, Sandesh's messages (never their text) | `report-fields` | 1.1.0 | agent activity §3 |

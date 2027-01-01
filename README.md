@@ -52,11 +52,11 @@ fails outright with that remedy), provisions the server user-scoped via
 `bun add -g @anthill-tec/crucible-server@<pinned>` — Bun's global prefix lives
 under `$HOME`, so there is no system-permission problem — then creates its
 target directory (`--target-dir`, default `~/.crucible`), lays the
-`*-crucible.py` **client fleet** (the seven clients, the fourteen shared modules
+`*-crucible.py` **client fleet** (the seven clients, the fifteen shared modules
 they load by path — `_crucible_axi.py`, `_crucible_run.py`,
 `_crucible_release.py`, `_crucible_project.py`, `_crucible_lint.py`,
 `_crucible_board.py`, `_crucible_scope.py`, `_crucible_gate.py`,
-`_crucible_session.py`, `_crucible_next.py`, `_crucible_caller.py`,
+`_crucible_session.py`, `_crucible_goal.py`, `_crucible_next.py`, `_crucible_caller.py`,
 `_crucible_hermetic.py`,
 `_crucible_tripwire.py` and `toon.py` — the `subtest_runner.py` the Python client runs,
 `STATUS-CONTRACT.md`, the shipped `crucible.toml` limit defaults, the shipped

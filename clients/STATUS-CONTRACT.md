@@ -1,6 +1,6 @@
 # Crucible `status` envelope contract
 
-**Version: 3.5.0**
+**Version: 3.6.0**
 
 This is the stable, versioned contract for the `status` (alias `plans`) read verb
 emitted by every `*-crucible.py` client in this directory. It is committed WITH the
@@ -160,9 +160,9 @@ command the client has. One module decides it for the seven clients,
   the board needs that the parser does not (`plan-file --cycle-kind red-green`,
   `activity --cr <cr>`), and `--agent` wherever the verb takes one, the call's
   own. A read (`status`, `queue`, `next`, `plans`, `history`, `runs`, `run`,
-  `landings`, `activity`, `release-notes`) answers without a caller's id on
-  every client, and its line names none; the home view takes its caller at the
-  top level. The
+  `landings`, `activity`, `release-notes`, and `goal` alone or with `--id`)
+  answers without a caller's id on every client, and its line names none; the
+  home view takes its caller at the top level. The
   home view of a folder with no `.env` names `project-create --project-dir <dir>
   --name <name> --token <token> --agent <id> --write-env`; a `project-create`
   that wrote no `.env` offers the same call, its values as given, with
@@ -174,7 +174,16 @@ command the client has. One module decides it for the seven clients,
   already hold: `--role`, the run's own read of its agent, the caller's session.
   Whoever calls an orchestrator's verb, or reports a plan's `quota`, acts as the
   orchestrator: its answer names the caller's own id, and no further request is
-  made for it. So does a caller the board holds no role for.
+  made for it. So does a caller the board holds no role for. `goal` with
+  `--promise`, `--under` or `--withdraw` is the orchestrator's write; without
+  them it is a read.
+- **A goal is found where one is named**, and nowhere else: the queue's answer
+  names `goal` when any of its CRs names a goal; `cr-plan` that declared a goal
+  nobody registered names `goal --id <goal> --promise "<words>" --agent <id>`,
+  its registering, known by one bounded read after the write that is no part
+  of the call (lost or refused, the answer is the same without the line); a
+  listing with goals nobody registered names the registering of its first.
+  Each is one line more than the same answer in a project without goals.
 - **A tier only where it runs.** `unit`, `integration`, `module`, `e2e` and `bdd`
   are offered only where the project declares a target for them (read as the
   tier's run reads it, with no request); `scope`'s answer, refused or not, names
@@ -208,7 +217,8 @@ command the client has. One module decides it for the seven clients,
     shows whether it was stored, its ids filled in. A session verb names the home
     view, `--agent <id>`. `plan-file` and the cycle verbs name `plans`;
     `cr-close` and `milestone` `landings`; `release-start` `history`;
-    `project-meta` itself; a run `runs --cycle <id>`. No command shows an
+    `project-meta` itself; `goal` `goal --id <goal>`; a run `runs --cycle
+    <id>`. No command shows an
     `orchestrator-event`, a `release-propose` or a `gate-report` stored: their
     first line says so and names the project's page.
   A board that was not reached gains no chain.
@@ -632,6 +642,44 @@ axi:
   planned into), or never answers, is `ok:false` with the board's `error` and a
   `help[]`, the board's own when it sent one, exit 1.
 
+## The goal envelope
+
+A goal is the word a CR's `goal` names. `goal` keeps what it means: its *promise*,
+in one sentence, and *what belongs under it*.
+
+- `goal [--fields <a,b>] [--full] [--format toon|json]` lists the project's goals,
+  as one `GET /api/v2/projects/<key>/goals`: `goals[N]{id,promise,under,withdrawn}`
+  in the order first registered (`--fields author,at` adds columns after them,
+  `--full` adds both), `undescribed[]`, the goals CRs name that nobody
+  registered, and `count`. A project with none of either says so in `help`, never
+  by an error.
+- `goal --id <goal>` reads one whole, as one `GET …/goals/<id>`: `goal` (`id`,
+  `promise`, `under`, `withdrawn`, `author`, `at`) and `journal[]`, every change as
+  it left the goal, with its author and time, newest last. A goal only a CR names
+  reads with its id alone and an empty journal.
+- `goal --id <goal> --promise "<words>" [--under "<words>"] --agent <id>`
+  registers or changes one; `--under` alone changes what belongs under a
+  registered one. `goal --id <goal> --withdraw --agent <id>` withdraws it: it
+  stays on its CRs and reads `withdrawn: true`; registered again, it stands again.
+  Each is one `POST …/goals` (`{agentId, goal, promise?, under?}` or `{agentId,
+  goal, withdraw: true}`), the orchestrator's, under its own registered id. Its
+  answer adds `changed` (false when sent again as it stands) and the goal as the
+  board holds it; its plain line is `goal: ok=True goal=<id> changed=<bool>`.
+
+A read takes no `--agent` and posts nothing. The texts go as given, in UTF-8, a
+leading dash too (`--promise=-5% …`).
+
+- A write without `--agent`, `--withdraw` beside a text, or a text or
+  `--withdraw` without `--id` sends nothing: `ok:false`, an `error` naming the flag,
+  `resend: no`, exit 2.
+- What the board refuses (a promise over 200 characters or of two lines, what
+  belongs under it over 400, an empty one, an id over 100, a first registration
+  with no promise, a goal never registered withdrawn, a caller that is no
+  orchestrator of the project, a goal unknown to a read) is `ok:false` with the
+  board's `error` word for word, exit 1; never cut or checked here.
+- A write whose answer was lost is `resend: check`, and its first help line is
+  `goal --id <goal>`, the read that shows whether it was stored.
+
 ## Bounded fetch
 
 `status`'s one read, `GET …/plans?status=open`, is bounded by a short `timeout=` on
@@ -646,6 +694,7 @@ the VERSION above on any change to the envelope shape, the row schema, the termi
 states, or the tolerant-degrade shape. Additive `--fields` columns do not change the
 base contract and do not require a version bump.
 
+- **3.6.0** — additive: the `goal` envelope, and the lines that lead to it.
 - **3.5.0** — additive: the `activity` envelope.
 - **3.4.0** — additive: `session-start --plan`, and the `quota` envelope.
 - **3.3.0** — additive: `session-start --dispatched-by`, and the `orchestrator-event`
