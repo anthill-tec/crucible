@@ -10941,6 +10941,11 @@
 
     const TimelineChart = (view) => {
       const now = Date.now();
+      // Where the lanes' room stands scrolled, read from the room itself: the
+      // browser scrolls it at once and says so with a later frame, and a chart
+      // drawn again in between keeps the turn.
+      const heldRoom = typeof document === "undefined" ? null : document.querySelector('[data-testid="timeline-pane"] .app-tl-room');
+      if (heldRoom !== null) tlRoomTop = heldRoom.scrollTop;
       const active = typeof document === "undefined" ? null : document.activeElement;
       const hadFocus = active !== null && active.closest?.('[data-testid="timeline-view"]') != null;
       const { since, until } = view;
