@@ -10,8 +10,11 @@ The feature: a goal is found by following the answers alone.
   printed, it lists them.
 - A listing with goals nobody registered offers the registering of its first.
 - `goal`'s own answers lead back to `queue` or `cr-plan`.
-- At most two lines more an answer, and only where a goal is named: a project
-  without goals sees none of it.
+- A refusal of a goal nobody registered offers its registering, the id as a
+  shell word; run in a shell as printed, an id with a leading dash or a `$`
+  is the goal registered, as it was written.
+- One line more an answer, and only where a goal is named: a project without
+  goals sees none of it.
 
 No fake can prove it: what an answer offers depends on what the board holds
 (a CR's goal, a goal registered or not), and whether a line runs as printed is
@@ -25,10 +28,15 @@ Invocation:
         tests.client.fleet.integration.test_a_goal_is_found_by_following_the_answers
 """
 
+import os
+import shlex
 import shutil
+import subprocess
+import sys
 import unittest
 
 from tests.client.goal_verb_harness import (
+    AGENT_PLACEHOLDERS,
     GOAL_RELEASE,
     GOAL_VERB,
     GOAL_WAVE,
@@ -36,11 +44,12 @@ from tests.client.goal_verb_harness import (
     GoalsProject,
     as_printed,
     offered,
+    offered_words,
     option,
 )
-from tests.client.project_create_harness import CLIENT_SCRIPTS, ScratchFleet
+from tests.client.project_create_harness import CLIENT_SCRIPTS, ScratchFleet, decode_envelope
 from tests.client.real_board import RealBoard
-from tests.client.session_verbs_harness import drive, why
+from tests.client.session_verbs_harness import STRIPPED_ENV, drive, why
 
 ORCHESTRATOR = "goal-walk-orchestrator"
 
@@ -111,6 +120,45 @@ class AGoalIsFoundByFollowingTheAnswersTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, where)
         self.assertIs(axi.get("ok"), True, where)
         return axi, where
+
+    def run_in_a_shell(self, client, project, line):
+        """`line`, a help line naming `goal`, run by a POSIX shell as it is
+        printed: only `<words>` and the `--agent` placeholder are given values,
+        and the client and its project directory are put before its words."""
+        command = line.split(" — ", 1)[0].strip().replace("<words>", OFFERED_WORDS)
+        for placeholder in AGENT_PLACEHOLDERS:
+            command = command.replace(f"--agent {placeholder}", f"--agent {ORCHESTRATOR}")
+        verb, _, rest = command.partition(" ")
+        script = shlex.quote(str(_Shared.fleet.script(client)))
+        shell_line = (f"{shlex.quote(sys.executable)} {script} {verb} "
+                      f"--project-dir {shlex.quote(str(project.root))} {rest}")
+        env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        result = subprocess.run(["/bin/sh", "-c", shell_line], cwd=str(project.root.parent),
+                                env=env, input="", capture_output=True, text=True,
+                                timeout=120, check=False)
+        axi = decode_envelope(result.stdout) or {}
+        where = f"{client} `{command}` in a shell: {why(result, axi)}"
+        self.assertEqual(result.returncode, 0, where)
+        self.assertIs(axi.get("ok"), True, where)
+        return axi, where
+
+    def test_a_refusal_of_a_goal_nobody_registered_offers_its_registering_which_a_shell_runs_as_printed(self):
+        for client in CLIENT_SCRIPTS:
+            for goal, argv in (("-nope", ["--id=-nope", "--withdraw", "--agent", ORCHESTRATOR]),
+                               ("my goal$x", ["--id", "my goal$x"])):
+                with self.subTest(client=client, goal=goal):
+                    project = self.project(client)
+                    result, axi = self.call(client, project, GOAL_VERB, *argv)
+                    where = f"{client} {GOAL_VERB} {' '.join(argv)}: {why(result, axi)}"
+                    self.assertIs(axi.get("ok"), False, where)
+                    lines = [line for line in axi.get("help") or []
+                             if (offered_words(line) or [""])[0] == GOAL_VERB and "--promise" in line]
+                    self.assertEqual(len(lines), 1, f"one line registers the goal: {where}")
+
+                    _, ran = self.run_in_a_shell(client, project, lines[0])
+                    held = project.goal(goal).get("goal") or {}
+                    self.assertEqual((held.get("id"), held.get("promise"), held.get("author")),
+                                     (goal, OFFERED_WORDS, ORCHESTRATOR), ran)
 
     def test_a_cr_plan_naming_a_goal_nobody_registered_offers_its_registering_which_runs_as_printed(self):
         for client in CLIENT_SCRIPTS:
@@ -195,21 +243,21 @@ class AGoalIsFoundByFollowingTheAnswersTest(unittest.TestCase):
                     back = offered(axi, "queue") + offered(axi, "cr-plan")
                     self.assertTrue(back, f"a line leads back to queue or cr-plan: {where}")
 
-    def test_a_goal_adds_at_most_two_lines_to_the_answers_of_cr_plan_and_the_queue(self):
+    def test_a_goal_adds_one_line_to_the_answers_of_cr_plan_and_the_queue(self):
         for client in CLIENT_SCRIPTS:
             with self.subTest(client=client):
                 named, bare = self.project(client), self.project(client)
                 with_goal, where = self.cr_plan(client, named, "FOUND-1", goal="speed")
                 without, _ = self.cr_plan(client, bare, "FOUND-1")
                 more = len(with_goal.get("help") or []) - len(without.get("help") or [])
-                self.assertTrue(1 <= more <= 2, f"cr-plan: {more} lines more: {where}; "
-                                f"without a goal {without.get('help')!r}")
+                self.assertEqual(more, 1, f"cr-plan: {more} lines more: {where}; "
+                                 f"without a goal {without.get('help')!r}")
 
                 with_goal, where = self.answered(client, named, "queue")
                 without, _ = self.answered(client, bare, "queue")
                 more = len(with_goal.get("help") or []) - len(without.get("help") or [])
-                self.assertTrue(1 <= more <= 2, f"queue: {more} lines more: {where}; "
-                                f"without a goal {without.get('help')!r}")
+                self.assertEqual(more, 1, f"queue: {more} lines more: {where}; "
+                                 f"without a goal {without.get('help')!r}")
 
 
 if __name__ == "__main__":
