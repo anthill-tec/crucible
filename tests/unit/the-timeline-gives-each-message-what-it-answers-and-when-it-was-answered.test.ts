@@ -9,9 +9,9 @@
 //     on record. First by when it was sent, not by when the board was told.
 //
 // The rest of the answer stays as it is. The read costs one statement more at
-// most for a stretch, by an index, whatever the number of messages, and a
-// stretch of 5,000 messages reads no slower than twice the same stretch whose
-// messages answer nothing.
+// most for a stretch, by an index, whatever the number of messages: a
+// stretch of 5,000 messages is read by as many statements as one of 500, none
+// of them reading a record table whole. Counted, not timed.
 //
 // Every board runs in process on a scratch store, its messages filed through
 // the real Sandesh route (tests/helpers/sandesh-messages.ts) as Sandesh files
@@ -243,19 +243,7 @@ async function statementsOfStretch(b: Board): Promise<{ read: TimelineWire; ran:
   return { read: read!, ran };
 }
 
-/** The median of five reads of [m60, m120), in milliseconds. */
-async function readTime(b: Board, count: number): Promise<number> {
-  const times: number[] = [];
-  for (let i = 0; i < 5; i++) {
-    const started = performance.now();
-    const read = await timeline(b, m(60), m(120));
-    times.push(performance.now() - started);
-    expect(read.messages).toHaveLength(count);
-  }
-  return times.sort((a, z) => a - z)[2]!;
-}
-
-describe("the answers cost one statement more at most, by an index, and no slowing", () => {
+describe("the answers cost one statement more at most, by an index, however many the messages", () => {
   test("the messages' answers cost at most one statement more than the same messages answering nothing, and that over the stretch's messages alone as they cost today", async () => {
     const none = await statementsOfStretch(await mappedBoard("timeline-answers-cost-none"));
     const plain = await statementsOfStretch(await manyMessages("timeline-answers-cost-plain", 40, false));
@@ -287,19 +275,19 @@ describe("the answers cost one statement more at most, by an index, and no slowi
     expect(whole).toEqual([]);
   });
 
-  test("a stretch of 5,000 messages, half of them answers, reads no slower than twice the same stretch whose messages answer nothing, and ten times the messages take no more than twenty times as long", async () => {
-    const plain = await manyMessages("timeline-answers-time-plain", 5_000, false);
-    const answered = await manyMessages("timeline-answers-time-answered", 5_000, true);
-    const tenth = await manyMessages("timeline-answers-time-tenth", 500, true);
+  test("a stretch of 5,000 messages, half of them answers, costs as many statements as 500 and at most one more than 5,000 answering nothing, and none of them reads a record table whole", async () => {
+    const plain = await statementsOfStretch(await manyMessages("timeline-answers-bulk-plain", 5_000, false));
+    const b = await manyMessages("timeline-answers-bulk-answered", 5_000, true);
+    const answered = await statementsOfStretch(b);
+    const tenth = await statementsOfStretch(await manyMessages("timeline-answers-bulk-tenth", 500, true));
 
-    const read = await timeline(answered, m(60), m(120));
-    expect(read.messages.filter((msg) => msg.answeredAt !== undefined), "2,500 of them are answered").toHaveLength(2_500);
-    await readTime(plain, 5_000);
-    await readTime(answered, 5_000);
-    const plainMs = await readTime(plain, 5_000);
-    const answeredMs = await readTime(answered, 5_000);
-    const tenthMs = await readTime(tenth, 500);
-    expect(answeredMs, `answered ${answeredMs.toFixed(1)} ms against ${plainMs.toFixed(1)} ms`).toBeLessThanOrEqual(2 * plainMs);
-    expect(answeredMs, `5,000 in ${answeredMs.toFixed(1)} ms against 500 in ${tenthMs.toFixed(1)} ms`).toBeLessThanOrEqual(20 * tenthMs);
+    expect(answered.read.messages, "the read gives all 5,000").toHaveLength(5_000);
+    expect(answered.read.messages.filter((msg) => msg.answeredAt !== undefined), "2,500 of them are answered").toHaveLength(2_500);
+    expect(answered.ran.length, "ten times the messages: not one statement more").toBe(tenth.ran.length);
+    expect(answered.ran.length, "the answers: one statement more at most than 5,000 answering nothing").toBeLessThanOrEqual(plain.ran.length + 1);
+    const whole = answered.ran
+      .map((statement) => ({ sql: statement.sql, scans: wholeTableReads(planOf(b.h.store, statement)) }))
+      .filter(({ scans }) => scans.length > 0);
+    expect(whole, "no statement over the 5,000 reads a record table whole").toEqual([]);
   }, 60_000);
 });
