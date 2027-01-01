@@ -120,7 +120,8 @@ describe("the wheel does what it does today", () => {
 
   test("the lanes scrolled by the browser and the chart drawn again before the scroll's event comes, the lanes stay where they were scrolled to", async () => {
     await open();
-    const room = (): HTMLElement => holderOf([...parts("timeline-lane"), ...parts("timeline-lane-label")]) as HTMLElement;
+    // The lanes' room: what scrolls, holding every lane and every lane's label.
+    const room = (): HTMLElement => holderOf([...parts("timeline-lane"), ...parts("timeline-lane-label")]).closest<HTMLElement>(".app-tl-room")!;
     const first = room();
     // The browser scrolls the room at once; its scroll event comes with a later frame.
     first.scrollTop = 120;
