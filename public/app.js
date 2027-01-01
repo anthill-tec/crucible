@@ -10623,9 +10623,10 @@
     };
 
     const tlLineStyle = (p) => (p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:0`);
-    // The handle stands whole at either end of the view: within its half
-    // width of each, where the line it holds is at the very edge.
-    const tlHandleStyle = (p) => (p < 0 || p > 1 ? "visibility:hidden" : `left:clamp(${TL_HANDLE_HALF_PX}px, ${p * 100}%, calc(100% - ${TL_HANDLE_HALF_PX}px))`);
+    // The handle stands whole on its track: within its half width of either
+    // end, where the line it holds is at the very edge, and at the nearer
+    // end while the line is off the view, so it can always be taken.
+    const tlHandleStyle = (p) => `left:clamp(${TL_HANDLE_HALF_PX}px, ${Math.min(Math.max(p, 0), 1) * 100}%, calc(100% - ${TL_HANDLE_HALF_PX}px))`;
     const TL_HANDLE_HALF_PX = 11;
     // The line and its handle painted in the same task that moves them, the
     // label and the row with the page's next update.
@@ -10642,6 +10643,7 @@
       }
       const p = tlLinePlace(v, at);
       tlHandleEl.setAttribute("style", tlHandleStyle(p));
+      tlHandleEl.setAttribute("data-off", String(p < 0 || p > 1));
       const lineEl = tlHandleEl.closest('[data-testid="timeline-pane"]')?.querySelector('[data-testid="timeline-line"]') ?? null;
       if (lineEl !== null) {
         lineEl.setAttribute("data-at", String(at));

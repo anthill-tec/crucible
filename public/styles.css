@@ -3909,6 +3909,8 @@ button.app-run-coverage:hover { color: var(--ink); }
   user-select: none;
 }
 .app-tl-orange-handle:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* The line off the view: its handle waits, paler, at the nearer end. */
+.app-tl-orange-handle[data-off="true"] { opacity: 0.55; }
 .app-tl-orange-grip {
   position: absolute;
   top: 50%;
