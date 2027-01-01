@@ -1813,6 +1813,30 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/goals/at-a-glance"
 - A goal only a CR names reads `{"id":…}` with an empty journal; any other
   unknown id is 404.
 
+**A goal's card.** On the page a goal is a button, its name underlined with
+dots, wherever it is named: the Roadmap's table and *Work by goal* on the
+Indices tab. The phone's Roadmap cards name no goal. With the mouse or the
+focus on it, its title is the promise in one line, with *withdrawn* in front
+where it was withdrawn. A click, Enter, Space or a tap opens its card beside it,
+framed in orange as the button is: the name, the promise, what belongs under it
+(dim), then the figures. Escape, a click or tap elsewhere, a second click,
+another goal's opening or leaving the tab closes it, and the focus stays on the
+button. A click on a goal in the table neither selects nor opens its row.
+
+- **The figures** are of the queue the page holds, for the release on show:
+  `1.1.0: 7 CRs, 47 points, 21 merged`. They count the CRs of that release that
+  name the goal, leaving out voided and superseded ones, then their points, then
+  the points of those merged (`COMPLETED` or `COMPLETED_UNTRACKED`). A CR
+  without points counts as a CR and adds `, 1 without points`. With no release
+  registered they read `all releases: …`. On the Indices tab they are of the
+  scope's release: the release itself, a wave's release, or a CR's release.
+- A goal nobody registered says *no summary for this goal*. A withdrawn one says
+  *withdrawn* above its promise as it last was. Until the goals have been read,
+  or where that read failed, the card says *its summary can't be read now*. In
+  each case the figures still stand.
+- The page reads `GET …/goals` once, with a queue that names a goal, and again
+  whenever the feed says the queue changed. It never reads the goals one by one.
+
 **The CRs it corrects.** `--corrects <cr>[,<cr>…]` names them, comma-separated.
 A CR cannot correct itself: the board refuses it, and the client shows that
 refusal and its help. A corrected CR the board does not hold is accepted, with an

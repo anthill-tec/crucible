@@ -152,6 +152,12 @@ Releases before 0.3.0 are described only on GitHub Releases.
   nobody registered; `--id` reads one with its journal; `--promise` and `--under` register or change one, `--withdraw`
   withdraws it, with `--agent`. The queue names `goal` where a CR names a goal, and `cr-plan --goal` for a goal nobody
   registered names its registering; a project without goals sees none of it. The clients' contract is 3.6.0.
+- **A goal on the page says what it means** (CR-CRU-344). Wherever a goal is named, in the Roadmap's table and in *Work
+  by goal* on the Indices tab, it is a button underlined with dots. Its title is its promise. A click, Enter, Space or a
+  tap opens its card beside it: the promise, what belongs under it, and how much of the release on show serves it
+  (`1.1.0: 7 CRs, 47 points, 21 merged`). Escape, a click elsewhere or leaving the tab closes it. A goal nobody
+  registered says *no summary for this goal*, and a withdrawn one says *withdrawn*. The page reads the goals once, and
+  again when the queue changes.
 
 ### Changed
 
