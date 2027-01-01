@@ -159,7 +159,10 @@ command the client has. One module decides it for the seven clients,
 - **A line names every option its verb needs**: those its parser requires, what
   the board needs that the parser does not (`plan-file --cycle-kind red-green`,
   `activity --cr <cr>`), and `--agent` wherever the verb takes one, the call's
-  own (the home view's `status` takes its caller at the top level instead). The
+  own. A read (`status`, `queue`, `next`, `plans`, `history`, `runs`, `run`,
+  `landings`, `activity`, `release-notes`) answers without a caller's id on
+  every client, and its line names none; the home view takes its caller at the
+  top level. The
   home view of a folder with no `.env` names `project-create --project-dir <dir>
   --name <name> --token <token> --agent <id> --write-env`; a `project-create`
   that wrote no `.env` offers the same call, its values as given, with
