@@ -34,7 +34,11 @@ each client costs about one call per command plus one home view per state.
   recorded as `tried`).
 - A refusal is an answer: what it names is followed like any other. A
   repair it names for its own verb is run after it (`MAX_REPAIRS`), and a
-  verb still refused is tried again in each later state.
+  verb still refused is tried again in each later state. An orchestrator's
+  command of another verb it names as what puts it right, one the walk has
+  followed already, is run as printed and then the call again (`put_right`).
+- `unregister` ends a caller's work, so a state's walk follows it after
+  every other command (`LAST_OF_A_STATE`).
 - A verb the scratch projects can never bring to success (no toolchain, no
   target, a state the walk does not build) is on `STOOD_IN`, with why: once
   the walk has run it for real and been refused, it reads the help of its
@@ -111,6 +115,10 @@ CALL_TIMEOUT = 120
 #: How many of a refusal's own repairs (the same verb, said otherwise) the
 #: walk runs after it, at most.
 MAX_REPAIRS = 3
+
+#: The command a state's walk follows after every other: the end of its
+#: caller's work, after which a write of its would be refused.
+LAST_OF_A_STATE = "unregister"
 
 #: What a placeholder that names its value's kind is filled with, as a
 #: caller reading the verb's `--help` would fill it.
@@ -965,6 +973,11 @@ class ClientWalk:
         tried = set()
         while frontier:
             command = frontier.popleft()
+            if command.verb == LAST_OF_A_STATE and any(
+                    c.verb != LAST_OF_A_STATE for c in frontier):
+                # The caller's work ends with it: every other command first.
+                frontier.append(command)
+                continue
             # A verb is followed until one of its lines is accepted; each line
             # of another shape is one more way to it.
             if command.verb in self.followed or _shape(command.words) in tried \
@@ -1021,6 +1034,23 @@ class ClientWalk:
         return [c for c in answer.named if c.verb == command.verb and "--help" not in c.words
                 and flags(c.words) != given][:MAX_REPAIRS]
 
+    def put_right(self, state, ctx, command, argv, answer):
+        """When `answer`, a refusal of `command` run as `argv`, names an
+        orchestrator's command of another verb the walk has followed already
+        (so it would not be followed again), as what puts it right: run the
+        first such line as printed and, when it is accepted, the call again.
+        Answers the last answer read."""
+        remedy = next((c for c in answer.named if c.verb != command.verb
+                       and c.verb in ORCHESTRATORS_COMMANDS and c.verb in self.followed
+                       and "--help" not in c.words), None)
+        if remedy is None:
+            return answer
+        put = self.read(state, state.identity, ctx, remedy.words,
+                        self.as_printed(remedy, ctx, state.identity), repair=True)
+        if refused(put.axi):
+            return answer
+        return self.read(state, state.identity, ctx, command.words, argv, repair=True)
+
     def follow(self, state, ctx, command):
         """Run `command` in `state`, and when it is refused, each repair its
         refusal names for the same verb, until one is not refused. Answers
@@ -1032,6 +1062,8 @@ class ClientWalk:
                 break
             argv = self.as_printed(repair, ctx, state.identity)
             answer = self.read(state, state.identity, ctx, repair.words, argv, repair=True)
+        if refused(answer.axi):
+            answer = self.put_right(state, ctx, command, argv, answer)
         if refused(answer.axi) and command.verb in self.stood_in \
                 and command.verb not in self.stood_in_read:
             # Refused for real first; then the help of its success, which
