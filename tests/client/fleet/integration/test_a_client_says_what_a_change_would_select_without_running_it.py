@@ -37,6 +37,7 @@ Invocation:
 """
 
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -301,9 +302,16 @@ class _AClientSaysWhatAChangeWouldSelect(unittest.TestCase):
                                  f"the gate refuses; {self.why(drive)}")
                 self.assertIsInstance(gated.get("error"), str, self.why(drive))
                 answer = self.answer(drive, ok=False)
+
+                def unagented(lines):
+                    # The gate's call gives `--agent` and `scope`'s none: a line
+                    # names each call's own, the rest word for word.
+                    return [re.sub(r"--agent [^\s`,]+", "--agent <agentId>", str(line))
+                            for line in lines or []]
+
                 self.assertEqual(
-                    (answer.get("error"), answer.get("help")),
-                    (gated.get("error"), gated.get("help")),
+                    (answer.get("error"), unagented(answer.get("help"))),
+                    (gated.get("error"), unagented(gated.get("help"))),
                     f"`{SCOPE_VERB}` refuses with the gate's error and help; "
                     f"{self.why(drive)}")
                 self.assertNotIn("scopeSelection", answer,
