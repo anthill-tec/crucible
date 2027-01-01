@@ -20,6 +20,15 @@ Releases before 0.3.0 are described only on GitHub Releases.
   project of this board links to its Timeline. Two switches, `agent links` (off at first) and `other projects` (on at
   first), follow `events`. The timeline's answer gives each message what it answers and when it was answered. The store
   moves to schema version 37 on its first start, by itself; the step adds an index and changes no row.
+- **Every mark on the Timeline has a card** (CR-CRU-338). Resting the pointer on a mark, or reaching it by the keyboard,
+  opens a card that says who, when and how it ended, in the project's zone. It stands within the chart and never over its
+  mark.
+- **The Timeline draws events as icons** (CR-CRU-338). Each kind of event and gate has its own icon, on one line above
+  its lane. Icons too close to tell apart are one icon with their number, the most pressing shown. A click pins its card.
+- **The Timeline's address can be kept and sent** (CR-CRU-338). It names the CR, wave, release or stretch on show, and
+  opens the tab on it again.
+- **A run or a cycle opens from the Timeline** (CR-CRU-338). A click opens Runs or Workflow at it, and **← timeline**
+  there goes back to the chart as it was left.
 - **The Timeline tab has an orange line** (CR-CRU-338). It follows the pointer over the chart, and stands at now
   otherwise. Its handle, under the line on the axis, puts it where it is dragged, on a whole second, ten seconds, minute,
   quarter hour or hour of the project's clock, whichever is the smallest step the zoom can show. The left and right keys
@@ -31,6 +40,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Changed
 
+- **The project panel folds by itself on the Timeline** (CR-CRU-338). The choice made there is kept apart from the other
+  tabs', which stand as they were left.
 - **The Timeline keeps its bars in sight while its lanes scroll** (CR-CRU-338). The scope bar, the switches, the axis,
   the orange line's row and the slider stay in the window; only the lanes scroll, their labels with them, by the wheel
   over the labels or by their own scroll bar. A mark the keyboard walks to on a lane out of sight comes into sight above

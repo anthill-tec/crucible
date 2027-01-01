@@ -1599,6 +1599,41 @@ labels or by their own scroll bar. The wheel over the chart still moves it in
 time. The orange line's handle stands on the axis, below the lanes. The lanes
 keep at least 160 px; in a window too low for that, the whole pane scrolls.
 
+**Cards.** Every mark has a card: a session, a run, a cycle, a merge, a
+state, an arrow, an event and a far-out CR. It opens when the pointer rests
+on the mark or the keyboard reaches it, and says who, when and how it ended.
+Times are in the project's zone, with their day; what nobody reported reads
+*unknown*. A card stands within the chart, below its mark where there is
+room, else above, else beside, and never over the switches, the key or the
+axis. A long one scrolls within itself. The pointer can move onto it. A
+click or Enter on an event pins its card; Escape or a click elsewhere closes
+it.
+
+**Events are icons.** Each orchestrator event and gate is an icon on one line
+above its lane's spend: a failed gate, a question asked, a ruling, a
+decision, a passed gate, a note, and one icon for any other type. The key
+names the icons on show. Icons too close to tell apart are one icon with
+their number beside it, *99+* from a hundred on. The icon shown is the most
+pressing of them, in the order above. A group grows with its number, so no
+number stands on the next icon. Its card lists each event, and its foot zooms
+in to part them.
+
+**The address.** The Timeline keeps what is on show in its address, so it
+can be kept and sent: `?cr=<CR>`, `?release=<label>&wave=<wave>` or
+`?release=<label>` while a scope's fit is on show, `?since=<ms>&until=<ms>`
+otherwise. Opened from such an address, the tab shows the same. A stretch
+follows now only if it holds now. An address it cannot read opens the tab as
+if it had none. The other tabs' addresses do not change.
+
+**There and back.** A click or Enter on a run opens Runs at that run's card;
+on a cycle, Workflow at its row. That page then has **← timeline**, which
+brings back the view, the scope, the orange line and the lanes' scroll as
+they were. The browser's Back does the same, and a reload keeps it.
+
+**The project panel** folds by itself on the Timeline, to leave the chart its
+width. Opened or folded there, it stays so on the Timeline. On every other
+tab it stands as it was left there: the two choices are kept apart.
+
 ## What a CR declares, and what its close records
 
 Beside its release, wave, title and points, a CR declares three facts with
