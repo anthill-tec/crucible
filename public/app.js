@@ -10774,10 +10774,12 @@
     // end while the line is off the view, so it can always be taken.
     const tlHandleStyle = (p) => `left:clamp(${TL_HANDLE_HALF_PX}px, ${Math.min(Math.max(p, 0), 1) * 100}%, calc(100% - ${TL_HANDLE_HALF_PX}px))`;
     const TL_HANDLE_HALF_PX = 11;
-    // The line and its handle painted in the same task that moves them, the
-    // label and the row with the page's next update.
+    // The line, its handle and the row's boxes painted in the same task that
+    // moves them, so no frame shows the row and the line apart, a box being
+    // typed in left alone; the label with the page's next update.
     // Their one writer, so no binding's memory of a place it drew is stale.
     let tlHandleEl = null;
+    let tlRowPaint = null;
     const tlLinePaint = () => {
       const v = tlView.val;
       const at = tlLineAt();
@@ -10796,6 +10798,7 @@
         lineEl.setAttribute("data-put", String(put));
         lineEl.setAttribute("style", tlLineStyle(p));
       }
+      tlRowPaint?.(at);
     };
 
     // The line, over the lanes; it takes no pointer.
@@ -11759,8 +11762,8 @@
     const TimelineLineRow = () => {
       const boxes = {};
       const typed = new Set();
-      const sync = (all) => {
-        const p = L.timelineLineParts(tlLineAt(), boardZone());
+      const sync = (all, at = tlLineAt()) => {
+        const p = L.timelineLineParts(at, boardZone());
         const values = { day: p.day, hour: tlPad2(p.hour), minute: tlPad2(p.minute) };
         for (const unit of TL_LINE_UNITS) {
           if (all || !typed.has(unit)) boxes[unit].value = values[unit];
@@ -11839,8 +11842,9 @@
           },
         });
       }
-      van.derive(() => sync(false));
-      // The line and its handle follow every change of the line, the view or the records.
+      // The boxes are painted with the line, by its one writer.
+      tlRowPaint = (at) => sync(false, at);
+      // The line, its handle and the row follow every change of the line, the view or the records.
       van.derive(() => {
         void tlRev.val;
         tlLinePaint();
