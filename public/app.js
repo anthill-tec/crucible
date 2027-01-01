@@ -8597,7 +8597,15 @@
         const atWork = body.atWork;
         const working =
           atWork !== null && typeof atWork === "object" && Number.isFinite(atWork.lastSeen) && Number.isFinite(atWork.lostAfterMs)
-            ? { atWork: { lastSeen: atWork.lastSeen, lostAfterMs: atWork.lostAfterMs, ...(Number.isFinite(atWork.restLast) ? { restLast: atWork.restLast } : {}) } }
+            ? {
+                atWork: {
+                  lastSeen: atWork.lastSeen,
+                  lostAfterMs: atWork.lostAfterMs,
+                  ...(Number.isFinite(atWork.restLast) ? { restLast: atWork.restLast } : {}),
+                  // Lost or not as the board's answer says it now; only a read says it anew.
+                  lost: Date.now() - atWork.lastSeen >= atWork.lostAfterMs,
+                },
+              }
             : {};
         return { first: extent.first, last: extent.last, ...working };
       } catch (err) {
@@ -8628,7 +8636,7 @@
       }
       if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
       if (extent === null || extent.error !== undefined || keepView) return;
-      tlView.val = L.timelineFitView(L.timelineExtentAt(extent, Date.now()));
+      tlView.val = L.timelineFitView(tlExtentNow(scope, extent, Date.now()));
       store.fitView = tlView.val;
       timelineReadView();
     }
@@ -8661,12 +8669,16 @@
     });
 
     // Read what the view shows, and half its width either side, that has not
-    // been asked for yet.
-    function timelineReadView() {
+    // been asked for yet. A fit that grows with the clock (`growing`) reads
+    // only once the view itself shows time not asked for: its margins are
+    // read with it then, never at each tick.
+    function timelineReadView(growing = false) {
       const view = tlView.val;
       if (!timelineShown() || view === null) return;
       const now = Date.now();
-      for (const s of L.timelineReadsToMake(tl.asked, view)) {
+      const toMake = L.timelineReadsToMake(tl.asked, view);
+      const shows = toMake.some((s) => s.since < view.until && s.until > view.since);
+      for (const s of growing && !shows ? [] : toMake) {
         const stretch = { since: s.since, until: s.until, status: "reading" };
         tl.asked.push(stretch);
         if (s.since <= now && s.until >= now) tl.knownUntil = Math.max(tl.knownUntil ?? now, now);
@@ -8676,7 +8688,8 @@
       // what was reported while it was away.
       tl.following = tlReachesNow(view, now);
       if (!tl.following) tl.ahead = null;
-      if (tl.following && tl.missed) {
+      const failedLately = Number.isFinite(tl.lostFailedAt) && now - tl.lostFailedAt < L.TIMELINE_ASK_AGAIN_MS;
+      if (tl.following && tl.missed && !failedLately) {
         tl.missed = false;
         timelineLiveSoon();
       }
@@ -8690,11 +8703,13 @@
     const TL_LIVE_FRAMES = new Set(["events", "sessions"]);
 
     // A stream frame: one that can have changed the timeline's records is
-    // read while the view follows now, and noted while it doesn't.
+    // read while the view follows now or stands fitted to its scope (whose
+    // records may come to reach now again), and noted while it doesn't.
     function timelineOnFrame(type, projectKey) {
       if (!TL_LIVE_FRAMES.has(type) || tl.projectKey === null) return;
       if (projectKey !== undefined && projectKey !== tl.projectKey) return;
-      if (!timelineShown() || !tl.following) {
+      const fitted = tlScope.val !== null && tlView.val !== null && tl.fitView === tlView.val;
+      if (!timelineShown() || !(tl.following || fitted)) {
         tl.missed = true;
         return;
       }
@@ -8727,11 +8742,13 @@
       const query = tlScopeQuery(scope);
       const asked = tlAskExtent(store, query);
       const extent = await timelineReadExtent(store, query);
-      if (tl !== store || store.extentAsks.get(query) !== asked) return;
-      if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
-      if (extent !== null && extent.error !== undefined) return;
+      if (extent !== null && extent.error !== undefined) return false;
+      if (tl !== store || store.extentAsks.get(query) !== asked) return true;
+      if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return true;
       store.extents.set(query, extent);
       tlRev.val += 1;
+      timelineRefit();
+      return true;
     }
 
     // The newest stretch alone, from a little before what is known to now,
@@ -8743,6 +8760,7 @@
       }
       store.liveReading = true;
       const now = Date.now();
+      let failed = false;
       const scope = tlScope.val;
       const extentRead = scope === null ? null : timelineRereadExtent(store, scope);
       const from = (store.knownUntil ?? now) - TL_LIVE_SLACK_MS;
@@ -8753,13 +8771,16 @@
         if (tl !== store) return;
         // A read that failed stands with the others, its retry beside it.
         if (stretch.status === "failed") {
+          failed = true;
           store.asked.push(stretch);
           store.missed = true;
           tlRev.val += 1;
         }
       }
-      await extentRead;
+      if ((await extentRead) === false) failed = true;
       if (tl !== store) return;
+      // A read that failed ends nobody; the next ask waits a little.
+      store.lostFailedAt = failed ? now : null;
       if (!store.missed) store.knownUntil = now;
       store.liveReading = false;
       if (store.liveAgain) {
@@ -8768,15 +8789,57 @@
       }
     }
 
+    // When a session's or the scope's time to be lost comes, the page asks
+    // the board before it ends anything: one read of the stretch about now and
+    // one of the scope's extent, for all whose time passes then; the board's
+    // answer decides. `L.timelineLostAskDue` alone says when. A hidden tab
+    // asks when it is shown again.
+    function timelineAskIfDue(now) {
+      if (tl.projectKey === null || !timelineShown() || document.visibilityState === "hidden") return;
+      const scope = tlScope.val;
+      const extent = scope === null ? undefined : tl.extents.get(tlScopeQuery(scope));
+      const atWork = extent !== null && typeof extent === "object" ? extent.atWork : undefined;
+      const sessions = [...tl.sessions.values()].filter((s) => tlLaneOf(s.lane).kind !== "orchestrator");
+      if (L.timelineLostAskDue(sessions, tl.lostAfterMs, atWork, now, tl.lostFailedAt)) timelineLiveSoon();
+    }
+
+    // A view fitted to its scope stays fitted, as a tab opened fresh fits it:
+    // following now while the scope's records reach it, standing at their
+    // extent once they no longer do. What the fit brings in ahead of what is
+    // known is the stream's to bring, with no read.
+    function timelineRefit(now = Date.now()) {
+      const view = tlView.val;
+      if (view === null || tlScope.val === null || tl.fitView !== view) return;
+      const extent = tlScopeExtent();
+      if (extent === null) return;
+      const next = L.timelineFitView(extent);
+      if (next.since === view.since && next.until === view.until) return;
+      if (tlReachesNow(next, now)) {
+        const reach = next.until + Math.floor((next.until - next.since) / 2);
+        if (tl.ahead === null) {
+          tl.ahead = { since: tl.knownUntil ?? now, until: reach, status: "read" };
+          tl.asked.push(tl.ahead);
+        } else tl.ahead.until = Math.max(tl.ahead.until, reach);
+      }
+      tl.fitView = next;
+      tlView.val = next;
+      timelineReadView(true);
+    }
+
     // As time passes, a view that follows now keeps it in view, with no
     // read: what comes is brought by the stream's frames.
     function timelineFollowClock() {
-      if (tl.projectKey !== null && timelineSettleLost(tl, Date.now())) tlRev.val += 1;
-      const view = tlView.val;
-      if (!timelineShown() || view === null || !tl.following) return;
       const now = Date.now();
+      timelineAskIfDue(now);
+      const view = tlView.val;
+      if (!timelineShown() || view === null) return;
       // No frame since means nothing came: what is known reaches now.
-      if (!tl.missed && !tl.liveReading && !tl.liveScheduled) tl.knownUntil = now;
+      if (tl.following && !tl.missed && !tl.liveReading && !tl.liveScheduled) tl.knownUntil = now;
+      if (tlScope.val !== null && tl.fitView === view) {
+        timelineRefit(now);
+        return;
+      }
+      if (!tl.following) return;
       const width = view.until - view.since;
       const edge = view.until - Math.floor(width / 10);
       if (now <= edge) return;
@@ -8787,10 +8850,13 @@
         tl.ahead = { since: tl.knownUntil ?? now, until: reach, status: "read" };
         tl.asked.push(tl.ahead);
       } else tl.ahead.until = Math.max(tl.ahead.until, reach);
-      if (tl.fitView === view) tl.fitView = next;
       tlView.val = next;
       timelineReadView();
     }
+    // A tab shown again asks at once what its time to be lost asks.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden") timelineFollowClock();
+    });
 
     async function timelineReadStretch(store, stretch) {
       const url = `/api/v2/projects/${encodeURIComponent(store.projectKey)}/timeline?since=${stretch.since}&until=${stretch.until}`;
@@ -8843,25 +8909,15 @@
       timelineSettleLost(store, Date.now());
     }
 
-    // What the board takes for lost by `now`, by the facts its reads gave: a
-    // held session never ended ends at its last sign of life, abandoned (an
-    // orchestrator's never), and an extent its at-work sessions made reach
-    // now ends at their last too. Whether anything changed.
+    // What the board takes for lost by `now`, by the facts the read just made
+    // gave: a held session never ended ends at its last sign of life,
+    // abandoned (an orchestrator's never). Run on each answer of the board,
+    // never by the clock alone; an extent is lost as its own read said.
     function timelineSettleLost(store, now) {
-      let changed = false;
       for (const [id, s] of store.sessions) {
         if (!L.timelineSessionLost(s, tlLaneOf(s.lane).kind === "orchestrator", store.lostAfterMs, now)) continue;
         store.sessions.set(id, { ...s, endedAt: s.lastSeen, status: "abandoned" });
-        changed = true;
       }
-      for (const [query, extent] of store.extents) {
-        if (extent === null || typeof extent !== "object" || extent.atWork === undefined || extent.atWork.lost === true) continue;
-        if (now - extent.atWork.lastSeen < extent.atWork.lostAfterMs) continue;
-        // Its at-work facts are kept: what else of the scope reaches now runs on with it.
-        store.extents.set(query, { ...extent, atWork: { ...extent.atWork, lost: true } });
-        changed = true;
-      }
-      return changed;
     }
 
     const tlLaneOf = (id) =>
@@ -8947,7 +9003,28 @@
       const scope = tlScope.val;
       if (scope === null) return null;
       const extent = tl.extents.get(tlScopeQuery(scope));
-      return extent !== null && typeof extent === "object" && extent.error === undefined ? L.timelineExtentAt(extent, Date.now()) : null;
+      return extent !== null && typeof extent === "object" && extent.error === undefined ? tlExtentNow(scope, extent, Date.now()) : null;
+    };
+
+    // A scope's extent as a read made `now` would give it. Its sessions at
+    // work are lost as the board's last answer said (`atWork.lost`); what
+    // else of it the board has reach the moment of its read (a session of it
+    // the board never takes for lost, an orchestrator's, or a cycle of it
+    // still open) reaches now while the page holds it open.
+    const tlExtentNow = (scope, extent, now) => {
+      const at = L.timelineExtentAt(extent, now, extent.atWork?.lost);
+      const crs =
+        scope.kind === "cr"
+          ? new Set([scope.cr])
+          : new Set(
+              Array.from(state.queue)
+                .filter((r) => r.release === scope.release && (scope.kind === "release" || r.wave === scope.wave))
+                .map((r) => r.cr),
+            );
+      const open =
+        [...tl.sessions.values()].some((s) => s.endedAt === undefined && crs.has(s.cr) && tlLaneOf(s.lane).kind === "orchestrator") ||
+        [...tl.cycles.values()].some((c) => c.endedAt === undefined && crs.has(c.cr));
+      return open ? { first: at.first, last: Math.max(at.last, now) } : at;
     };
 
     // What the view shows of what is held.

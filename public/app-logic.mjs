@@ -2363,6 +2363,31 @@ export function timelineSessionLost(session, orchestrators, lostAfterMs, now) {
   return now - session.lastSeen >= lostAfterMs;
 }
 
+/** After a read at a time to be lost that failed, the page asks again no sooner than this. */
+export const TIMELINE_ASK_AGAIN_MS = 5_000;
+
+/**
+ * Whether a page left open asks the board now who is lost: one place decides
+ * it for the held sessions and the scope's extent together. It asks once some
+ * session (none of an orchestrator's) still said at work has been silent for
+ * `lostAfterMs` since its last sign of life as the page knows it, or the
+ * scope's extent's sessions at work (`atWork`, not said lost yet) have; never
+ * within `TIMELINE_ASK_AGAIN_MS` of a read that failed (`failedAt`). Nobody
+ * near a threshold: no ask.
+ */
+export function timelineLostAskDue(sessions, lostAfterMs, atWork, now, failedAt) {
+  if (Number.isFinite(failedAt) && now - failedAt < TIMELINE_ASK_AGAIN_MS) return false;
+  if (sessions.some((s) => timelineSessionLost(s, false, lostAfterMs, now))) return true;
+  return (
+    atWork !== undefined &&
+    atWork !== null &&
+    atWork.lost !== true &&
+    Number.isFinite(atWork.lastSeen) &&
+    Number.isFinite(atWork.lostAfterMs) &&
+    now - atWork.lastSeen >= atWork.lostAfterMs
+  );
+}
+
 /**
  * A scope's extent as it stands at `now`, as a read made then would give it:
  * where sessions at work made it reach now, it reaches now still while one of
@@ -2370,15 +2395,17 @@ export function timelineSessionLost(session, orchestrators, lostAfterMs, now) {
  * session the board never takes for lost, a cycle still open); once those
  * sessions are all lost (the latest of them heard from `lostAfterMs` ago) and
  * nothing else reaches now, it ends at the last of their signs of life and of
- * the other records.
+ * the other records. Whether those sessions are lost is the board's to say
+ * where `lost` is given (as its last answer said), else goes by the time.
  */
-export function timelineExtentAt(extent, now) {
+export function timelineExtentAt(extent, now, lost) {
   const atWork = extent.atWork;
   if (atWork === undefined || !Number.isFinite(atWork.lastSeen) || !Number.isFinite(atWork.lostAfterMs)) {
     return { first: extent.first, last: extent.last };
   }
   const restReachesNow = Number.isFinite(atWork.restLast) && atWork.restLast >= extent.last;
-  if (restReachesNow || now - atWork.lastSeen < atWork.lostAfterMs) return { first: extent.first, last: Math.max(extent.last, now) };
+  const atWorkStill = typeof lost === "boolean" ? !lost : now - atWork.lastSeen < atWork.lostAfterMs;
+  if (restReachesNow || atWorkStill) return { first: extent.first, last: Math.max(extent.last, now) };
   const rest = Number.isFinite(atWork.restLast) ? atWork.restLast : atWork.lastSeen;
   return { first: extent.first, last: Math.max(rest, atWork.lastSeen) };
 }
@@ -2821,6 +2848,8 @@ if (typeof window !== "undefined") {
     TIMELINE_LEAST_MS,
     timelineFitView,
     timelineSessionLost,
+    timelineLostAskDue,
+    TIMELINE_ASK_AGAIN_MS,
     timelineExtentAt,
     timelineZoomView,
     timelineCanZoom,

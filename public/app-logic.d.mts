@@ -878,6 +878,14 @@ export declare function timelineSessionLost(
   lostAfterMs: number | null,
   now: number,
 ): boolean;
+export declare const TIMELINE_ASK_AGAIN_MS: number;
+export declare function timelineLostAskDue(
+  sessions: ReadonlyArray<{ endedAt?: number; status?: string; lastSeen?: number }>,
+  lostAfterMs: number | null,
+  atWork: { lastSeen: number; lostAfterMs: number; lost?: boolean } | null | undefined,
+  now: number,
+  failedAt?: number | null,
+): boolean;
 export declare function thresholdAsks<
   A extends { projectKey: string; agentId: string; lastSeen?: number; liveness?: string; role?: string },
 >(
@@ -887,8 +895,9 @@ export declare function thresholdAsks<
   asked: ReadonlyMap<string, { tries: number; last: number }>,
 ): { thresholds: Array<{ key: string; askAt: number }>; next: number };
 export declare function timelineExtentAt(
-  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
+  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number; lost?: boolean } },
   now: number,
+  lost?: boolean,
 ): { first: number; last: number };
 export interface TimelineFarSessionLike {
   id: string;
