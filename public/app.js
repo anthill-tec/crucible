@@ -9664,7 +9664,12 @@
       if (mark === null) return;
       tlCard.focus = false;
       if (e.relatedTarget instanceof Node && tlCard.el !== null && tlCard.el.contains(e.relatedTarget)) return;
-      if (tlCard.mark === mark && !tlCard.pinned && !tlCard.onMark && !tlCard.onCard) tlCardHide();
+      // A mark taken away by a redraw loses the focus as it goes: its card is
+      // left to the redraw, which keeps it to the mark's new self or lets it go.
+      queueMicrotask(() => {
+        if (!mark.isConnected) return;
+        if (tlCard.mark === mark && !tlCard.pinned && !tlCard.onMark && !tlCard.onCard && !tlCard.focus) tlCardHide();
+      });
     };
     // A click or Enter on an icon pins its card; a second click lets it go.
     const tlCardPin = (mark) => {
