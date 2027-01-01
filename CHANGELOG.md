@@ -142,7 +142,6 @@ Releases before 0.3.0 are described only on GitHub Releases.
   doing; for a wave or a release, which CRs were at work and with which roles. A row under the chart shows the line's day,
   hour and minute, and moves it: an arrow at each, a calendar for the day, an hour or a minute typed. A moment off the
   screen brings the view to it.
-||||||| 2add164f
 
 ### Changed
 
