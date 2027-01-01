@@ -70,6 +70,7 @@ from tests.client.live_run_harness import get_answering_health
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
+    refuse_every_connection,
 )
 from tests.client import TEST_INSTALL_CLIENTS
 
@@ -176,6 +177,8 @@ class PythonFilesCountParityTest(unittest.TestCase):
         # one. The transport is patched, so it is never contacted.
         declare_and_require_board(self.tmpdir, _UNREACHABLE_CRUCIBLE_URL,
                                   "python-crucible.py")
+        # The core's own reads (the caller's session read) go past it.
+        refuse_every_connection(self)
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
@@ -268,6 +271,8 @@ class MvnFilesCountParityTest(unittest.TestCase):
         # one. The transport is patched, so it is never contacted.
         declare_and_require_board(self.tmpdir, _UNREACHABLE_CRUCIBLE_URL,
                                   "mvn-crucible.py")
+        # The core's own reads (the caller's session read) go past it.
+        refuse_every_connection(self)
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)

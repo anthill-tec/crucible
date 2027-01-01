@@ -6,7 +6,8 @@ carries the track lane and never an agent -- so the verb exits non-zero,
 posts nothing and names `--agent`. With an explicit `--agent`, the verb posts
 once and `WORKFLOW_ROLE` still fills `context.track`.
 
-In process: the client's `main()` runs with `_post` recorded and `_request`
+In process: the client's `main()` runs with `_post` recorded, and `_request`
+and the transport under the core's own reads (the caller's session read)
 answering as an unreachable board does, so no socket is opened. The
 `gate-run` half, which spawns a stand-in `no-mistakes`, is
 `tests/client/bun/integration/test_bun_crucible_agent_identity_required.py`.
@@ -27,6 +28,7 @@ from tests.client import client_script
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
+    refuse_every_connection,
 )
 
 SCRIPT_PATH = client_script("bun-crucible.py")
@@ -85,6 +87,7 @@ class _BaseAgentIdentityTest(unittest.TestCase):
         transport = mock.patch.object(self.module, "_request", return_value=_NO_BOARD)
         transport.start()
         self.addCleanup(transport.stop)
+        refuse_every_connection(self)
 
     def _post_recorder(self, calls, ok=True, error=None):
         def fake_post(path, payload):
