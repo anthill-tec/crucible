@@ -493,7 +493,7 @@ def close_refusal(answer, agent):
     board's words as `error`, and what puts it right, `cycle-done` of the
     first cycle still open with the caller's id; with none named, no line of
     its own, so the refusal's read (`plans`) follows."""
-    open_cycles = [c for c in answer.get("openCycleIds") or [] if c is not None]
+    open_cycles = [c for c in answer.get("openCycles") or [] if c is not None]
     words = f"cycle-done {shell_word(open_cycles[0])}" if open_cycles else None
     if words and agent:
         words += f" {shell_option('--agent', agent)}"
