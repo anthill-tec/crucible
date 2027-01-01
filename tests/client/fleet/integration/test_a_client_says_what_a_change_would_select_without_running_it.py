@@ -304,9 +304,13 @@ class _AClientSaysWhatAChangeWouldSelect(unittest.TestCase):
                 answer = self.answer(drive, ok=False)
 
                 def unagented(lines):
-                    # The gate's call gives `--agent` and `scope`'s none: a line
-                    # names each call's own, the rest word for word.
-                    return [re.sub(r"--agent [^\s`,]+", "--agent <agentId>", str(line))
+                    # The gate's call gives `--agent`, `--cycle` and its stack's
+                    # options, and `scope`'s none: a line names each call's own,
+                    # and the full gate the call's options but `--scope`; the
+                    # rest word for word.
+                    return [re.sub(r"(pre-merge-gate --agent <agentId>)(?: --[\w-]+(?: [^\s-][^\s]*)?)*$",
+                                   r"\1", re.sub(r"--agent [^\s`,]+", "--agent <agentId>",
+                                                  str(line)))
                             for line in lines or []]
 
                 self.assertEqual(
