@@ -10979,15 +10979,18 @@
         const words = [];
         // Far out, a lane says no idle spell nor its words: its shapes say it.
         if (!farOut) {
-          for (const i of L.timelineIdleSpells(laneSessions, now)) if (spanIn(i.start, i.end)) words.push({ word: "idle", start: i.start, end: i.end });
+          // A role's lane within a scope says what the line's word says at each
+          // moment, one word at a time; another lane, its idle spells.
+          if (lane.kind === "role" && extent !== null) {
+            for (const w of L.timelineLaneSays(heldOnLane(lane.id), extent, now, onLane(heldRuns, lane.id))) if (spanIn(w.start, w.end)) words.push(w);
+          } else {
+            for (const i of L.timelineIdleSpells(laneSessions, now)) if (spanIn(i.start, i.end)) words.push({ word: "idle", start: i.start, end: i.end });
+          }
           if (lane.kind === "orchestrator") {
             const started = [...tl.sessions.values()].filter((s) => s.dispatchedBy === lane.orchestrator);
             for (const i of L.timelineOrchestratorIdle(laneSessions, started, now, tl.reach?.wholeSince?.telemetry)) {
               if (spanIn(i.start, i.end)) words.push({ word: "idle", start: i.start, end: i.end });
             }
-          }
-          if (lane.kind === "role" && extent !== null) {
-            for (const w of L.timelineLaneWords(heldOnLane(lane.id), extent, now, onLane(heldRuns, lane.id))) if (spanIn(w.start, w.end)) words.push(w);
           }
         }
         const laneEl = div(

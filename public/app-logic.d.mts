@@ -955,6 +955,20 @@ export declare function timelineIdleSpells(
   sessions: readonly TimelineSessionLike[],
   now: number,
 ): Array<{ start: number; end: number }>;
+/** A role's lane's words about a scope: not started, done, abandoned, end unknown. */
+export declare function timelineLaneWords(
+  sessions: readonly TimelineSessionLike[],
+  scope: { first: number; last: number },
+  now: number,
+  runs?: ReadonlyArray<{ at: number }>,
+): Array<{ word: string; start: number; end: number }>;
+/** Every word a role's lane says about a scope, idle included, one at a time, sorted. */
+export declare function timelineLaneSays(
+  sessions: readonly TimelineSessionLike[],
+  scope: { first: number; last: number },
+  now: number,
+  runs?: ReadonlyArray<{ at: number }>,
+): Array<{ word: string; start: number; end: number }>;
 export declare function timelineOrchestratorIdle(
   sessions: readonly TimelineSessionLike[],
   started: readonly TimelineSessionLike[],
