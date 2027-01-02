@@ -333,6 +333,19 @@ describe("Work by goal's card opens by pointer, keyboard and touch, and closes a
     expect(whoHasFocus()).toBe(`goal-button ${HONEST}`);
   });
 
+  test("Escape with the focus moved on to another goal closes the card and leaves the focus on that goal", async () => {
+    await mountIndices(board(), INDICES_PATH);
+    goalOf(HONEST).focus();
+    pressOnFocus("Enter");
+    await settleReads();
+    expect(cardSays().goal).toBe(HONEST);
+    goalOf(REPAIR).focus();
+    pressOnFocus("Escape");
+    await settleReads();
+    expect(openCardGoals()).toEqual([]);
+    expect(whoHasFocus()).toBe(`goal-button ${REPAIR}`);
+  });
+
   test("a tap opens it and a tap elsewhere closes it", async () => {
     await mountIndices(board(), INDICES_PATH);
     await actThenSettle(() => press(goalOf(ACCURACY), "touch"));

@@ -688,6 +688,45 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     expect(where()).toEqual(ON_ROADMAP);
   });
 
+  test("Escape with the focus moved on to another goal closes the card and leaves the focus on that goal", async () => {
+    await mounted();
+    goalOf("CR-GC-021").focus();
+    pressOnFocus("Enter");
+    await settleReads();
+    expect(cardSays().goal).toBe(GLANCE);
+    goalOf("CR-GC-025").focus();
+    pressOnFocus("Escape");
+    await settleReads();
+    expect(openCardGoals()).toEqual([]);
+    expect(whoHasFocus()).toBe(`goal-button ${TRUTH}`);
+  });
+
+  test("Escape with the focus moved on to a tab closes the card and leaves the focus on the tab", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-021")));
+    expect(cardSays().goal).toBe(GLANCE);
+    const tab = tabOf("Workflow");
+    tab.focus();
+    const onTab = (): boolean => document.activeElement === tab;
+    expect(onTab(), "the Workflow tab holds the focus").toBe(true);
+    pressOnFocus("Escape");
+    await settleReads();
+    expect(openCardGoals()).toEqual([]);
+    expect(onTab(), `the Workflow tab keeps the focus, not ${whoHasFocus()}`).toBe(true);
+    expect(where()).toEqual(ON_ROADMAP);
+  });
+
+  test("Escape with the focus in nothing closes the card and brings the focus to its goal", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-026")));
+    (document.activeElement as HTMLElement).blur();
+    expect(whoHasFocus()).toBe("nothing (the page's body)");
+    pressOnFocus("Escape");
+    await settleReads();
+    expect(openCardGoals()).toEqual([]);
+    expect(whoHasFocus()).toBe(`goal-button ${SPEED}`);
+  });
+
   test("a tap opens the card and a tap elsewhere closes it", async () => {
     await mounted();
     const button = goalOf("CR-GC-026");
@@ -735,6 +774,45 @@ describe("a goal's figures are those of the queue for the release on show", () =
     await frame("events");
     await actThenSettle(() => press(goalOf("CR-GC-029")));
     expect(cardSays().figures).toBe("1.1.0: 4 CRs, 23 points, 13 merged, 1 without points");
+  });
+});
+
+describe("an open card follows the table's redraw, with no scroll", () => {
+  test("a card whose CR moves to another release closes with the frame that takes its row away", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-026")));
+    expect(cardSays().goal).toBe(SPEED);
+    board.queue = boardQueue().map((entry) => (entry.cr === "CR-GC-026" ? { ...entry, release: "3.0.0" } : entry));
+    await frame("events");
+    expect(rows().some((r) => r.getAttribute("data-cr") === "CR-GC-026")).toBe(false);
+    expect(openCardGoals()).toEqual([]);
+    expect(expandedOn()).toEqual([]);
+  });
+
+  test("a card whose CR names another goal now closes with the frame that took its goal away", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-026")));
+    expect(cardSays().goal).toBe(SPEED);
+    board.queue = boardQueue().map((entry) => (entry.cr === "CR-GC-026" ? { ...entry, goal: GLANCE } : entry));
+    await frame("events");
+    expect(buttonSays(goalOf("CR-GC-026")).expanded).toBe("false");
+    expect(openCardGoals()).toEqual([]);
+    expect(expandedOn()).toEqual([]);
+  });
+
+  test("a card whose row is only redrawn stays open on its new button, with the new figures", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-021")));
+    expect(cardSays().figures).toBe(GLANCE_FIGURES);
+    board.queue = boardQueue().map((entry) => (entry.cr === "CR-GC-023" ? { ...entry, points: 5 } : entry));
+    await frame("events");
+    expect(cardSays().goal).toBe(GLANCE);
+    expect(cardSays().figures).toBe("1.1.0: 3 CRs, 26 points, 13 merged");
+    const button = goalOf("CR-GC-021");
+    expect(button.isConnected).toBe(true);
+    expect(expandedOn()).toEqual(["CR-GC-021"]);
+    expect(expandedButtons()[0] === button, "the expanded button is the one drawn now").toBe(true);
+    expect(button.getAttribute("aria-controls")).toBe(theCard().id);
   });
 });
 
