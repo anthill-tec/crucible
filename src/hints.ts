@@ -16,6 +16,22 @@
 const cycleEvidence =
   "GET /api/v2/events?project=<key>&cycleId=<id> — what one cycle recorded: its linked runs plus its declared boundary (ingested results are `events` rows; the `runs` table holds only the OPEN, in-flight row)";
 
+/** One word a POSIX shell gives back as it is: letters, digits and `_.:/@+,=%-`, as the clients' own. */
+const PLAIN_WORD = /^[\p{L}\p{N}_.:/@+,=%-]+$/u;
+
+/**
+ * `flag` with a value of the caller's, as a line a shell runs as printed:
+ * the value bare when it is one plain word, else in single quotes, and given
+ * as `--flag=<value>` when it begins with a dash, which a parser would read
+ * as an option of its own. The clients write their lines the same way
+ * (`shell_option`, clients/_crucible_next.py); every hint below that names a
+ * caller's value in a command goes through it.
+ */
+export function shellOption(flag: string, value: string): string {
+  const word = PLAIN_WORD.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
+  return value.startsWith("-") ? `${flag}=${word}` : `${flag} ${word}`;
+}
+
 export const hints: Record<
   | "orientation"
   | "registered"
@@ -332,8 +348,8 @@ export const cycleHints = {
  */
 export const laneHints = {
   inFlight: (openCr: string): string[] => [
-    `close ${openCr}'s plan: cr-close --cr ${openCr} --commit <sha> --agent <agentId>`,
-    `or abort it: abort --cr ${openCr} --user-approved --reason <reason> --cause <spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>`,
+    `close ${openCr}'s plan: cr-close ${shellOption("--cr", openCr)} --commit <sha> --agent <agentId>`,
+    `or abort it: abort ${shellOption("--cr", openCr)} --user-approved --reason <reason> --cause <spec-design|gap-analysis> --spec-ref <ref> --agent <agentId>`,
     `run next to see what the board holds`,
   ],
 };
@@ -452,7 +468,7 @@ export const milestoneHints = {
   ],
   /** A provenance repair that matched no delivered record of its label: nothing was written. */
   unmatchedRepair: (label: string): string[] => [
-    `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
+    `milestone --type release ${shellOption("--label", label)} --repair-provenance --commit <sha> …`,
   ],
   /** A lost landing recorded for a CR whose landing the board already holds: nothing was written. */
   landingHeld: (cr: string): string[] => [
@@ -652,31 +668,31 @@ export const roadmapHints = {
   ],
   /** §S8/AC6 — a cr-plan or wave-sequence naming a release nobody proposed. */
   unproposedRelease: (label: string): string[] => [
-    `release-propose --label ${label} — the super container must exist before a CR can target it`,
+    `release-propose ${shellOption("--label", label)} — the super container must exist before a CR can target it`,
     `GET /api/v2/projects/<key>/release-proposals — the live proposals a CR can be planned into`,
     `a release that has already SHIPPED is settled history and is no longer a plannable target for ${label}`,
   ],
   /** A cr-plan by name alone for a CR the board does not hold. */
   unfiledCr: (cr: string): string[] => [
-    `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> — a CR not filed names its release, wave and title`,
+    `cr-plan ${shellOption("--cr", cr)} --release <v> --wave <n> --title <brief> — a CR not filed names its release, wave and title`,
     `GET /api/v2/projects/<key>/queue — the CRs the board holds, each declared on by its name alone`,
   ],
   /** A cr-plan that would change a shipped CR's release, wave, title or points. */
   shippedCrStands: (cr: string): string[] => [
-    `cr-plan --cr ${cr} --goal <id> --corrects <cr,…> --acs <n> — a shipped CR takes its goal, corrections and ACs, by its name alone`,
-    `cr-plan --cr ${cr} --withdraw goal,corrects,acs — any of the three, withdrawn`,
+    `cr-plan ${shellOption("--cr", cr)} --goal <id> --corrects <cr,…> --acs <n> — a shipped CR takes its goal, corrections and ACs, by its name alone`,
+    `cr-plan ${shellOption("--cr", cr)} --withdraw goal,corrects,acs — any of the three, withdrawn`,
   ],
   /** A cr-plan by name alone that would change the points of a CR left unmerged in a shipped release. */
   unmergedInShippedRelease: (cr: string): string[] => [
-    `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> — plan it into a live release first; its points can change there`,
+    `cr-plan ${shellOption("--cr", cr)} --release <v> --wave <n> --title <brief> — plan it into a live release first; its points can change there`,
     `GET /api/v2/projects/<key>/release-proposals — the live proposals a CR can be planned into`,
-    `cr-plan --cr ${cr} --goal <id> --corrects <cr,…> --acs <n> — where it sits, it takes its goal, corrections and ACs, by its name alone`,
+    `cr-plan ${shellOption("--cr", cr)} --goal <id> --corrects <cr,…> --acs <n> — where it sits, it takes its goal, corrections and ACs, by its name alone`,
   ],
   /** §S4/AC7 — wave-sequence naming a cr the container does not hold. */
   unsequenceableCr: (cr: string, planned: string | undefined, container: string): string[] => [
     planned === undefined
-      ? `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> — sequencing never plans, so ${cr} needs a row before it can hold a position`
-      : `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> to move it into ${container}, or re-send --crs without it — it is planned into ${planned}`,
+      ? `cr-plan ${shellOption("--cr", cr)} --release <v> --wave <n> --title <brief> — sequencing never plans, so ${cr} needs a row before it can hold a position`
+      : `cr-plan ${shellOption("--cr", cr)} --release <v> --wave <n> --title <brief> to move it into ${container}, or re-send --crs without it — it is planned into ${planned}`,
     `GET /api/v2/projects/<key>/queue — the crs actually registered in ${container}`,
   ],
   /**
@@ -695,7 +711,7 @@ export const roadmapHints = {
    * has no queue to re-post.
    */
   dependencyCycle: (members: string[]): string[] => [
-    `cr-depends --cr ${members[0] ?? "<cr>"} --on <corrected set> — re-declare the WHOLE set without the edge that closes the ring; the cycle is ${members.join(" → ")}`,
+    `cr-depends ${members[0] === undefined ? "--cr <cr>" : shellOption("--cr", members[0])} --on <corrected set> — re-declare the WHOLE set without the edge that closes the ring; the cycle is ${members.join(" → ")}`,
     "every other dependency finding is accepted and reported — a cycle is the only one that refuses, because no order can satisfy it",
   ],
   /** §S3/AC14 — a lifecycle verb aimed at a cr a cut release already shipped. */
@@ -705,7 +721,7 @@ export const roadmapHints = {
   ],
   /** §S3 — supersede/void aimed at a cr that was never registered. */
   unregisteredCr: (cr: string): string[] => [
-    `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> — a lifecycle disposition belongs to a registered cr, and neither verb creates one`,
+    `cr-plan ${shellOption("--cr", cr)} --release <v> --wave <n> --title <brief> — a lifecycle disposition belongs to a registered cr, and neither verb creates one`,
     "GET /api/v2/projects/<key>/queue — the crs this project actually holds",
   ],
 };
@@ -741,7 +757,7 @@ export const goalHints = {
   ],
   /** A goal the project never registered: withdrawn, or read when no CR names it either. */
   unknownGoal: (id: string): string[] => [
-    `goal --id ${JSON.stringify(id)} --promise "<words>" --agent <orchestrator> — register it first`,
+    `goal ${shellOption("--id", id)} --promise "<words>" --agent <orchestrator> — register it first`,
     "goal — the project's goals as they stand, and the ones its CRs name that nobody registered",
   ],
 };
@@ -764,10 +780,10 @@ export const nextHints = {
   /** NEXT — the concrete call that STARTS this cr, carrying its own wave. */
   start: (cr: string, wave: string | undefined): string[] => {
     let step =
-      `plan-file --cr ${cr} --title "<brief>" ` +
+      `plan-file ${shellOption("--cr", cr)} --title "<brief>" ` +
       `--cycle "<c1>" --cycle-kind <k1> ` +
       `--cycle "<c2>" --cycle-kind <k2> --agent <agentId>`;
-    if (wave) step += ` --wave ${wave}`;
+    if (wave) step += ` ${shellOption("--wave", wave)}`;
     return [step, "status"];
   },
   /** HOLD — the move that clears the NAMED trigger, then `next` again. */
@@ -775,7 +791,7 @@ export const nextHints = {
     let steps: string[];
     if (trigger.kind === "in-flight") {
       steps = [
-        `cr-close --cr ${trigger.cr} --commit <sha> --agent <agentId> — ` +
+        `cr-close ${shellOption("--cr", trigger.cr)} --commit <sha> --agent <agentId> — ` +
           `${trigger.cr} occupies the lane and holds everything behind it`,
       ];
     } else if (trigger.kind === "dead-dependency") {
@@ -788,12 +804,12 @@ export const nextHints = {
       ];
     } else if (trigger.kind === "unknown-dependency") {
       steps = [
-        `cr-plan --cr ${trigger.cr} --release <v> --wave <n> ` +
+        `cr-plan ${shellOption("--cr", trigger.cr)} --release <v> --wave <n> ` +
           `--title <brief> --agent <agentId> — the queue does not ` +
           `hold ${trigger.cr}`,
       ];
     } else {
-      steps = trigger.blockedBy.map((row) => `cr-close --cr ${row.cr} --commit <sha> --agent <agentId>`);
+      steps = trigger.blockedBy.map((row) => `cr-close ${shellOption("--cr", row.cr)} --commit <sha> --agent <agentId>`);
     }
     steps.push("next");
     return steps;
@@ -825,8 +841,8 @@ export const nextHints = {
       );
     }
     steps.push("cr-plan --cr <id> --release <v> --wave <n> --title <brief> --agent <agentId>");
-    const opens = nextWave || "<n>";
-    steps.push(`wave-sequence --release <v> --wave ${opens} --crs <a,b,c> --agent <agentId>`);
+    const opens = nextWave ? shellOption("--wave", nextWave) : "--wave <n>";
+    steps.push(`wave-sequence --release <v> ${opens} --crs <a,b,c> --agent <agentId>`);
     return steps;
   },
   /** The multi-track refusal — names the live lanes, never picks one. */

@@ -31,6 +31,7 @@ import {
   orchestratorEventHints,
   messageHints,
   sessionHints,
+  shellOption,
   waveHints,
 } from "./hints.ts";
 import {
@@ -5932,7 +5933,7 @@ async function handleReleaseStart(
     return result.refused === "shipped"
       ? fail(409, `release ${label} has shipped; a shipped release does not start`)
       : fail(404, `release ${label} is not proposed; release-propose it first`, {
-          help: [`release-propose --label ${label} --target <YYYY-MM-DD>`],
+          help: [`release-propose ${shellOption("--label", label)} --target <YYYY-MM-DD>`],
         });
   }
   const { event, changed } = result;
