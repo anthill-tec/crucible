@@ -66,6 +66,19 @@ export const squash = (el: Element | null | undefined): string => (el?.textConte
 const all = (selector: string, root: ParentNode = document): HTMLElement[] =>
   Array.from(root.querySelectorAll<HTMLElement>(selector));
 
+/**
+ * An element in a few words: a goal button by its goal, else its testid or
+ * tag. A check compares these, never the elements: a failing `expect` on an
+ * element of happy-dom's page prints the whole page.
+ */
+export function nameOf(el: Element): string {
+  if (el.getAttribute("data-testid") === "goal-button") return `goal-button ${el.getAttribute("data-goal")}`;
+  return el.getAttribute("data-testid") ?? el.tagName.toLowerCase();
+}
+
+/** The tag of the first element inside `root` that matches `selector`, or null for none. */
+export const firstTagIn = (root: ParentNode, selector: string): string | null => root.querySelector(selector)?.tagName.toLowerCase() ?? null;
+
 // ── the buttons ─────────────────────────────────────────────────────────────
 
 /** Every goal button inside `root`. */
@@ -74,7 +87,7 @@ export const goalButtons = (root: ParentNode = document): HTMLElement[] => all('
 /** The one goal button inside `root`. */
 export function goalButtonIn(root: ParentNode, goal?: string): HTMLElement {
   const found = goalButtons(root).filter((b) => goal === undefined || b.getAttribute("data-goal") === goal);
-  expect(found, `one goal button${goal === undefined ? "" : ` for ${goal}`} where it is named`).toHaveLength(1);
+  expect(found.length, `one goal button${goal === undefined ? "" : ` for ${goal}`} where it is named`).toBe(1);
   return found[0]!;
 }
 
@@ -101,14 +114,21 @@ export function buttonSays(button: HTMLElement): {
 export const bdiHolds = (el: Element, text: string): boolean =>
   Array.from(el.querySelectorAll("bdi")).some((b) => b.textContent === text);
 
+/** The goal buttons inside `root` whose card is open (`aria-expanded` true). */
+export const expandedButtons = (root: ParentNode = document): HTMLElement[] =>
+  goalButtons(root).filter((b) => b.getAttribute("aria-expanded") === "true");
+
 // ── the card ────────────────────────────────────────────────────────────────
 
 export const openCards = (): HTMLElement[] => all('[data-testid="goal-card"]');
 
+/** The goals of the cards open, in the page's order: what a check of the open cards compares. */
+export const openCardGoals = (): (string | null)[] => openCards().map((c) => c.getAttribute("data-goal"));
+
 /** The one open card. */
 export function theCard(): HTMLElement {
   const cards = openCards();
-  expect(cards, "exactly one goal card is open").toHaveLength(1);
+  expect(cards.length, `exactly one goal card is open, not those of ${JSON.stringify(openCardGoals())}`).toBe(1);
   return cards[0]!;
 }
 
@@ -148,9 +168,9 @@ export function cardPartOrder(card: HTMLElement = theCard()): string[] {
   return all('[data-testid^="goal-card-"]', card).map((el) => (el.getAttribute("data-testid") ?? "").slice("goal-card-".length));
 }
 
-/** What inside the card can take the keyboard's focus. */
-export function focusablesIn(card: HTMLElement): HTMLElement[] {
-  return all('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]', card);
+/** What inside the card can take the keyboard's focus, each by `nameOf`. */
+export function focusablesIn(card: HTMLElement): string[] {
+  return all('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]', card).map(nameOf);
 }
 
 /**
@@ -203,8 +223,7 @@ export function pressOnFocus(key: "Enter" | " " | "Escape"): void {
 export function whoHasFocus(): string {
   const el = document.activeElement as HTMLElement | null;
   if (el === null || el === document.body) return "nothing (the page's body)";
-  if (el.getAttribute("data-testid") === "goal-button") return `goal-button ${el.getAttribute("data-goal")}`;
-  return el.getAttribute("data-testid") ?? el.tagName.toLowerCase();
+  return nameOf(el);
 }
 
 // ── the reads ───────────────────────────────────────────────────────────────

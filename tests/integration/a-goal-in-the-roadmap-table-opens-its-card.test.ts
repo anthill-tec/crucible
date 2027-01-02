@@ -24,12 +24,16 @@ import {
   buttonSays,
   cardPartOrder,
   cardSays,
+  expandedButtons,
+  firstTagIn,
   focusablesIn,
   goalButtonIn,
   goalButtons,
   goalsReads,
   heardOnOpen,
+  nameOf,
   oneGoalReads,
+  openCardGoals,
   openCards,
   press,
   pressOnFocus,
@@ -350,13 +354,13 @@ const rows = (): HTMLElement[] => all('[data-testid="roadmap-row"]');
 
 function rowFor(cr: string): HTMLElement {
   const found = rows().filter((r) => r.getAttribute("data-cr") === cr);
-  expect(found, `the table draws one row for ${cr}`).toHaveLength(1);
+  expect(found.length, `the table draws one row for ${cr}`).toBe(1);
   return found[0]!;
 }
 
 function cellOf(cr: string, column: string): HTMLElement {
   const cells = all(`[data-column="${column}"]`, rowFor(cr));
-  expect(cells, `${cr}'s row has one ${column} cell`).toHaveLength(1);
+  expect(cells.length, `${cr}'s row has one ${column} cell`).toBe(1);
   return cells[0]!;
 }
 
@@ -374,9 +378,13 @@ const selectedRows = (): string[] =>
     .filter((r) => r.getAttribute("data-selected") === "true")
     .map((r) => r.getAttribute("data-cr") ?? "");
 
+/** The CRs whose row holds an expanded goal button, one for each such button. */
+const expandedOn = (): string[] =>
+  expandedButtons().map((b) => b.closest('[data-testid="roadmap-row"]')?.getAttribute("data-cr") ?? nameOf(b));
+
 function gateFor(version: string): HTMLElement {
   const gates = all('[data-testid="roadmap-gate"]').filter((g) => g.getAttribute("data-version") === version);
-  expect(gates, `the strip draws one gate for ${version}`).toHaveLength(1);
+  expect(gates.length, `the strip draws one gate for ${version}`).toBe(1);
   return gates[0]!;
 }
 
@@ -418,22 +426,22 @@ describe("a goal in the Roadmap's table is a button that names it whole", () => 
       expect(squash(button)).toBe(goal);
       expect(bdiHolds(button, goal), `${cr}'s goal is isolated in a <bdi>`).toBe(true);
     }
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
   });
 
   test("a CR without a goal has no goal button, and keeps its quiet dash", async () => {
     await mounted();
-    expect(goalButtons(cellOf("CR-GC-029", "goal"))).toEqual([]);
+    expect(goalButtons(cellOf("CR-GC-029", "goal")).map(nameOf)).toEqual([]);
     expect(squash(cellOf("CR-GC-029", "goal"))).toBe("—");
   });
 
   test("a goal's markup is drawn as text and nothing in it runs, on the button and in its card", async () => {
     await mounted();
     const button = goalOf("CR-GC-027");
-    expect(button.querySelector("img, b, script")).toBeNull();
+    expect(firstTagIn(button, "img, b, script")).toBeNull();
     await actThenSettle(() => press(button));
     const card = theCard();
-    expect(card.querySelector("img, b, i, script")).toBeNull();
+    expect(firstTagIn(card, "img, b, i, script")).toBeNull();
     expect(cardSays(card)).toMatchObject({ name: ODD, promise: ODD_PROMISE, under: null });
     expect(bdiHolds(card, ODD)).toBe(true);
     expect(bdiHolds(card, ODD_PROMISE)).toBe(true);
@@ -610,9 +618,9 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     await mounted();
     const button = goalOf("CR-GC-021");
     await actThenSettle(() => press(button));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     await actThenSettle(() => press(button));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(buttonSays(button).expanded).toBe("false");
     expect(button.hasAttribute("aria-controls") && document.getElementById(button.getAttribute("aria-controls")!) !== null).toBe(false);
   });
@@ -624,7 +632,7 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     await actThenSettle(() => press(theCard()));
     expect(cardSays().goal).toBe(GLANCE);
     await actThenSettle(() => press(cellOf("CR-GC-029", "title")));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(buttonSays(button).expanded).toBe("false");
   });
 
@@ -633,16 +641,15 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     const first = goalOf("CR-GC-021");
     await actThenSettle(() => press(first));
     await actThenSettle(() => press(goalOf("CR-GC-025")));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     expect(cardSays().goal).toBe(TRUTH);
     expect(buttonSays(first).expanded).toBe("false");
     expect(buttonSays(goalOf("CR-GC-025")).expanded).toBe("true");
 
     await actThenSettle(() => press(goalOf("CR-GC-022")));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     expect(cardSays().goal).toBe(GLANCE);
-    const expanded = goalButtons().filter((b) => b.getAttribute("aria-expanded") === "true");
-    expect(expanded).toEqual([goalOf("CR-GC-022")]);
+    expect(expandedOn()).toEqual(["CR-GC-022"]);
   });
 
   test("Enter and Space open the card with the focus left on the goal, and Escape closes it with the focus on the goal", async () => {
@@ -656,7 +663,7 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
 
     pressOnFocus("Escape");
     await settleReads();
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(whoHasFocus()).toBe(`goal-button ${GLANCE}`);
     expect(where()).toEqual(ON_ROADMAP);
 
@@ -666,17 +673,17 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     expect(whoHasFocus()).toBe(`goal-button ${GLANCE}`);
     pressOnFocus(" ");
     await settleReads();
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
   });
 
   test("Escape closes a card opened by a click and brings the focus back to its goal", async () => {
     await mounted();
     const button = goalOf("CR-GC-025");
     await actThenSettle(() => press(button));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await settleReads();
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(whoHasFocus()).toBe(`goal-button ${TRUTH}`);
     expect(where()).toEqual(ON_ROADMAP);
   });
@@ -688,19 +695,19 @@ describe("a goal's card opens by pointer, keyboard and touch, and closes as said
     expect(cardSays().goal).toBe(SPEED);
     expect(selectedRows()).toEqual([]);
     await actThenSettle(() => press(cellOf("CR-GC-029", "title"), "touch"));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(buttonSays(button).expanded).toBe("false");
   });
 
   test("leaving the tab closes the card, and coming back finds none open", async () => {
     await mounted();
     await actThenSettle(() => press(goalOf("CR-GC-021")));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     await actThenSettle(() => tabOf("Workflow").click());
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     await actThenSettle(() => tabOf("Roadmap").click());
-    expect(openCards()).toEqual([]);
-    expect(goalButtons().filter((b) => b.getAttribute("aria-expanded") === "true")).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
+    expect(expandedOn()).toEqual([]);
   });
 });
 

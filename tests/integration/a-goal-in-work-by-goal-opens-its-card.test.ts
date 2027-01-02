@@ -37,13 +37,16 @@ import {
   bdiHolds,
   buttonSays,
   cardSays,
+  expandedButtons,
+  firstTagIn,
   focusablesIn,
   goalButtonIn,
   goalButtons,
   goalsReads,
   heardOnOpen,
+  nameOf,
   oneGoalReads,
-  openCards,
+  openCardGoals,
   press,
   pressOnFocus,
   squash,
@@ -152,14 +155,14 @@ const workByGoal = (): HTMLElement => indexOf("workByGoal");
 
 function goalRow(goal: string): HTMLElement {
   const found = rowsOf(workByGoal()).filter((r) => r.getAttribute("data-no-goal") !== "true" && keyOf(r) === goal);
-  expect(found, `Work by goal has one row for ${goal}`).toHaveLength(1);
+  expect(found.length, `Work by goal has one row for ${goal}`).toBe(1);
   return found[0]!;
 }
 
 /** The goal button of `goal`'s row in *Work by goal*, in the row's key. */
 function goalOf(goal: string): HTMLElement {
   const key = goalRow(goal).querySelector<HTMLElement>('[data-testid="indices-row-key"]');
-  expect(key, `${goal}'s row names it`).not.toBeNull();
+  expect(key !== null, `${goal}'s row names it`).toBe(true);
   return goalButtonIn(key!, goal);
 }
 
@@ -183,9 +186,9 @@ describe("a goal in Work by goal is the same button as in the Roadmap's table", 
       expect(bdiHolds(goalOf(goal), goal)).toBe(true);
     }
     const noGoal = rowsOf(workByGoal()).filter((r) => r.getAttribute("data-no-goal") === "true");
-    expect(noGoal).toHaveLength(1);
-    expect(goalButtons(noGoal[0]!)).toEqual([]);
-    expect(openCards()).toEqual([]);
+    expect(noGoal.length).toBe(1);
+    expect(goalButtons(noGoal[0]!).map(nameOf)).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
   });
 
   test("under the mouse each goal says its promise, withdrawn in front where it was, or that it has no summary, never its name", async () => {
@@ -279,11 +282,11 @@ describe("Work by goal opens the same card, its figures those of the scope's rel
     };
     await mountIndices(odd, INDICES_PATH);
     const button = goalOf(ODD);
-    expect(button.querySelector("img, b")).toBeNull();
+    expect(firstTagIn(button, "img, b")).toBeNull();
     expect(button.getAttribute("aria-label")).toBe(ODD);
     await actThenSettle(() => press(button));
     const card = theCard();
-    expect(card.querySelector("img, b, i")).toBeNull();
+    expect(firstTagIn(card, "img, b, i")).toBeNull();
     expect(cardSays(card)).toMatchObject({ name: ODD, promise: ODD_PROMISE, figures: "1.1.0: 1 CR, 3 points, 0 merged" });
     expect(bdiHolds(card, ODD_PROMISE)).toBe(true);
     expect((globalThis as { __goalRan?: unknown }).__goalRan).toBeUndefined();
@@ -298,17 +301,17 @@ describe("Work by goal's card opens by pointer, keyboard and touch, and closes a
     const honest = goalOf(HONEST);
     await actThenSettle(() => press(honest));
     await actThenSettle(() => press(honest));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(buttonSays(honest).expanded).toBe("false");
 
     await actThenSettle(() => press(honest));
     await actThenSettle(() => press(goalOf(REPAIR)));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     expect(cardSays().goal).toBe(REPAIR);
     expect(buttonSays(goalOf(HONEST)).expanded).toBe("false");
 
     await actThenSettle(() => press(indexOf("acsDelivered")));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
   });
 
   test("Enter and Space open it with the focus left on the goal, and Escape closes it with the focus on the goal", async () => {
@@ -322,7 +325,7 @@ describe("Work by goal's card opens by pointer, keyboard and touch, and closes a
     expect(heardOnOpen(button)).toContain(HONEST_PROMISE);
     pressOnFocus("Escape");
     await settleReads();
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     expect(whoHasFocus()).toBe(`goal-button ${HONEST}`);
     pressOnFocus(" ");
     await settleReads();
@@ -335,18 +338,18 @@ describe("Work by goal's card opens by pointer, keyboard and touch, and closes a
     await actThenSettle(() => press(goalOf(ACCURACY), "touch"));
     expect(cardSays().goal).toBe(ACCURACY);
     await actThenSettle(() => press(indexOf("acsDelivered"), "touch"));
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
   });
 
   test("leaving the Indices tab closes the card, and coming back finds none open", async () => {
     await mountIndices(board(), INDICES_PATH);
     await actThenSettle(() => press(goalOf(HONEST)));
-    expect(openCards()).toHaveLength(1);
+    expect(openCardGoals()).toHaveLength(1);
     await showTab("burndown");
-    expect(openCards()).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
     await showTab("indices");
-    expect(openCards()).toEqual([]);
-    expect(goalButtons().filter((b) => b.getAttribute("aria-expanded") === "true")).toEqual([]);
+    expect(openCardGoals()).toEqual([]);
+    expect(expandedButtons().map(nameOf)).toEqual([]);
   });
 });
 
