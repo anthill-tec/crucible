@@ -466,9 +466,9 @@ export const milestoneHints = {
     `the board holds no release ${label}, proposed or shipped — nothing was recorded`,
     "GET /api/v2/projects/<key>/release-proposals and GET /api/v2/projects/<key>/releases list the labels a release-gate record can be filed under",
   ],
-  /** A provenance repair that matched no delivered record of its label: nothing was written. */
-  unmatchedRepair: (label: string): string[] => [
-    `milestone --type release ${shellOption("--label", label)} --repair-provenance --commit <sha> …`,
+  /** A provenance repair that matched no delivered record of its label: nothing was written. With no label, `<label>` is left to fill in. */
+  unmatchedRepair: (label: string | undefined): string[] => [
+    `milestone --type release ${label === undefined ? "--label <label>" : shellOption("--label", label)} --repair-provenance --commit <sha> …`,
   ],
   /** A lost landing recorded for a CR whose landing the board already holds: nothing was written. */
   landingHeld: (cr: string): string[] => [

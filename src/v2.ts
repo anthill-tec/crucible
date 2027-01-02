@@ -3445,7 +3445,7 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
     if (error instanceof UnmatchedRepairError) {
       return fail(409, error.message, {
         heldCommits: error.heldCommits,
-        help: milestoneHints.unmatchedRepair(error.label ?? "<label>"),
+        help: milestoneHints.unmatchedRepair(error.label),
       });
     }
     throw error;
