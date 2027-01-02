@@ -8,22 +8,26 @@
 // `AGED-GOAL-3` naming the goal `at-a-glance` and `AGED-GOAL-2` naming `speed`,
 // all planned into wave 13. It is that build's own schema and rows, generated
 // once through that build's `Store` and routes and dumped; it is loaded into a
-// scratch file under a fresh OS tmpdir, and no live store is read. Nothing
-// here names the new tables or the schema's number: the gained schema is
-// compared with a new store's, and the goals are proved through their routes.
+// scratch file under a fresh OS tmpdir, and no live store is read. Only the
+// fixture's tables and the goals' two are compared, with a new store's, so a
+// later step that adds a table of its own leaves this alone; the schema's
+// number is never named, and the goals are proved through their routes.
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
-import { SCHEMA_VERSION, Store } from "../../src/store.ts";
+import { Store } from "../../src/store.ts";
 import { bootInProcess, postJson } from "../helpers/run-stream-harness.ts";
 import { restoreServerLimitsFixture } from "../helpers/server-limits-fixture.ts";
 import { ORCH, entryOf, readEntries } from "../helpers/wave-budgets.ts";
 import { goalOf, postedGoal, readGoal, readGoals } from "../helpers/project-goals.ts";
 
 const FIXTURE = join(import.meta.dir, "../fixtures/store-before-goals.sql");
+
+/** The tables this step adds: a project's goals and their journal. */
+const GOALS_TABLES = ["project_goal_journal", "project_goals"];
 
 /** The project the fixture holds. */
 const AGED_KEY = "9a0a1500-0000-4000-8000-0000009a0a15";
@@ -123,6 +127,16 @@ function openAndClose(dbPath: string): void {
   (store as unknown as { db: Database }).db.close();
 }
 
+/** `snap` narrowed to the tables named, so a table a later step adds is not compared. */
+function only(snap: Snapshot, tables: string[]): Snapshot {
+  const keep = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([table]) => tables.includes(table)));
+  const indexes = Object.fromEntries(
+    Object.entries(snap.indexes).filter(([, index]) => tables.includes((JSON.parse(index) as { table: string }).table)),
+  );
+  return { userVersion: snap.userVersion, columns: keep(snap.columns), indexes, rows: keep(snap.rows) };
+}
+
 /** Each table's column names sorted. */
 function sortedColumns(columns: Record<string, string[]>): Record<string, string[]> {
   return Object.fromEntries(Object.entries(columns).map(([table, names]) => [table, [...names].sort()]));
@@ -148,17 +162,18 @@ describe("a store from the build before a project's goals", () => {
     expect(before.rows.queue_entries!.length).toBe(3);
 
     openAndClose(dbPath);
-    const after = snapshot(dbPath, before.columns);
-    expect(after.userVersion).toBe(SCHEMA_VERSION);
+    const compared = [...Object.keys(before.columns), ...GOALS_TABLES];
+    const after = only(snapshot(dbPath, before.columns), compared);
     expect(after.userVersion).toBeGreaterThan(before.userVersion);
     for (const table of Object.keys(before.rows)) {
       expect(after.rows[table], table).toEqual(before.rows[table]!);
     }
-    const gained = Object.keys(after.columns).filter((table) => !(table in before.columns));
-    expect(gained.length, `the tables gained: ${JSON.stringify(gained)}`).toBe(2);
-    for (const table of gained) expect(after.rows[table], table).toEqual([]);
+    for (const table of GOALS_TABLES) {
+      expect(table in before.columns, `the old store has no ${table}`).toBe(false);
+      expect(after.rows[table], `the store gains ${table}, empty`).toEqual([]);
+    }
 
-    const fresh = newStore();
+    const fresh = only(newStore(), compared);
     expect(sortedColumns(after.columns)).toEqual(sortedColumns(fresh.columns));
     expect(after.indexes).toEqual(fresh.indexes);
 
