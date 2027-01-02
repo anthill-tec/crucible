@@ -1709,6 +1709,12 @@ def cmd_activity(args):
     return _axi().cmd_activity(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_goal(args):
+    """A project's goals: listed, one read, registered, changed or
+    withdrawn. Delegates to the shared implementation."""
+    return _axi().cmd_goal(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_runs(args):
     """List a cycle's or a release's stored runs. Delegates to the shared implementation."""
     return _axi().cmd_runs(args, _resolve_project_dir(args.project_dir), _ops())
@@ -2314,6 +2320,7 @@ def _add_plan_verbs(sub):
                               add_args=(_add_project_dir_arg,))
     # The indices READ verb, built by its module's shared registrar.
     _axi().add_activity_verb(sub, cmd_activity, add_args=(_add_project_dir_arg,))
+    _axi().add_goal_verb(sub, cmd_goal, add_args=(_add_project_dir_arg,))
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
 

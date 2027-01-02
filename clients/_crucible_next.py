@@ -157,6 +157,7 @@ NEXT_STEPS = {
     "plan-backfill": ("plans — the open plans",),
     "wave-sequence": ("cr-plan --cr <cr> --release <release> --wave <wave> --title <title> "
                       "— a CR into the wave",),
+    "goal": ("queue — the CRs filed and the goals they serve",),
     # an orchestrator with a cycle active: its end, a cycle added or skipped,
     # a pause, the gate and what follows it, the CR's close
     "cycle-activate": ("register --agent <agentId> --role <role> --cycle <id> — "
@@ -386,6 +387,8 @@ def slot_kind(verb, flag_or_dest):
         return None if verb == "plan-file" else "active-cycle"
     if flag_or_dest == "--plan":
         return "plan" if verb == "cycle-add" else None
+    if flag_or_dest == "--id":
+        return "goal" if verb == GOAL_VERB else None
     if flag_or_dest == "cycle_id":
         return "pending-cycle" if verb == "cycle-activate" else "active-cycle"
     return None
@@ -651,6 +654,74 @@ def fix_command(text, verbs, held, call_options, own=True, needs=True):
 READS = frozenset({"status", "queue", "next", "plans", "history", "runs", "run",
                    "landings", "activity", "release-notes"})
 
+#: The command that keeps a project's goals: a read alone or by `--id`, the
+#: orchestrator's write with any of these flags.
+GOAL_VERB = "goal"
+GOAL_WRITE_FLAGS = frozenset({"--promise", "--under", "--withdraw"})
+
+
+def _flags(words):
+    """The flags `words` give, each without its `=value`."""
+    return {str(w).split("=", 1)[0] for w in words if str(w).startswith("--")}
+
+
+def is_read(verb, flags=()):
+    """True when `verb`, given `flags`, reads the board and needs no caller's
+    id: a verb of `READS`, or `goal` with none of its write flags."""
+    return verb in READS or (verb == GOAL_VERB and not GOAL_WRITE_FLAGS & set(flags))
+
+
+def orchestrators(verb, flags=()):
+    """True when `verb`, given `flags`, is a call only an orchestrator
+    makes: a verb of `_ORCHESTRATOR_CALLS`, or a write of `goal`."""
+    return verb in _ORCHESTRATOR_CALLS or (verb == GOAL_VERB
+                                           and bool(GOAL_WRITE_FLAGS & set(flags)))
+
+
+# ── The doors to `goal` ──────────────────────────────────────────────────────────
+#
+# Only where a goal is named: the queue where a CR names one, `cr-plan` when
+# the goal it declared is not registered, a listing with goals nobody
+# registered. A project without goals sees none of it.
+
+#: The listing, offered where a goal is named.
+GOAL_LISTING_LINE = "goal — the goals the CRs serve: what each promises and what belongs under it"
+
+
+def goal_registering_line(goal):
+    """The line that registers `goal`: its promise, under the caller's id."""
+    return (f"goal {shell_option('--id', goal)} --promise \"<words>\" --agent <agentId> "
+            f"— register its promise, and what belongs under it with --under")
+
+
+def goal_read_line(goal):
+    """The line that reads `goal` whole, with its journal."""
+    return f"goal {shell_option('--id', goal)} — the goal and its journal"
+
+
+def queue_goal_lines(rows):
+    """The queue's door: the listing, when any of its CRs `rows` names a
+    goal; none otherwise."""
+    return [GOAL_LISTING_LINE] if any(isinstance(r, dict) and r.get("goal")
+                                      for r in rows or []) else []
+
+
+def cr_plan_goal_lines(get, project_key, goal):
+    """`cr-plan`'s door, for the `goal` it declared: its registering, when
+    one bounded read through the client's own `get` (no part of the call)
+    says nobody registered it; none when it is registered or the read was
+    not answered."""
+    if _core is None or not isinstance(goal, str) or not goal or not project_key:
+        return []
+    with _core.unrecorded_requests():
+        answer = get(_core.goal_path(project_key, goal),
+                     timeout=_core.PREFLIGHT_TIMEOUT_S) or {}
+    held = answer.get("goal") if answer.get("ok") is True else None
+    if not isinstance(held, dict) or held.get("promise") is not None:
+        return []
+    return [goal_registering_line(goal)]
+
+
 #: What the board needs of a verb that its parser does not require:
 #: `{verb: ((the flags, any one of which will do), the value a line gives)}`.
 BOARD_NEEDS = {
@@ -670,7 +741,7 @@ def _board_needs(verb, subparser, given):
         needs.append((flags[0], value))
     # A read answers without a caller's id, on every client, even where a
     # client's common flags give it `--agent` (`READS`).
-    takes_agent = "--agent" in subparser._option_string_actions and verb not in READS
+    takes_agent = "--agent" in subparser._option_string_actions and not is_read(verb, given)
     if takes_agent and "--agent" not in given and not (
             verb in _SESSION_COMMANDS and "--session" in given):
         needs.append(("--agent", "<agentId>"))
@@ -845,7 +916,7 @@ _ORCHESTRATOR_CALLS = frozenset({
     "orchestrator-event"})
 
 
-def _translated(lines, verbs, verb=""):
+def _translated(lines, verbs, verb="", flags=()):
     """`lines` with each line that names a server address said as the
     command that does it, or left out; each command once. Answers
     `(lines, own)`, `own` the lines this module wrote. Once an address is
@@ -860,7 +931,7 @@ def _translated(lines, verbs, verb=""):
             line = _address_command(line)
             if line is None:
                 continue
-            if verb in _ORCHESTRATOR_CALLS and line.startswith("register "):
+            if orchestrators(verb, flags) and line.startswith("register "):
                 line = line.replace("--role <role>", "--role ORCHESTRATOR", 1)
             own.add(line)
         if line not in out:
@@ -1079,7 +1150,7 @@ def completed_lines(axi, verbs, called):
     # does, and is followed by what follows `plans`.
     verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
     lines, own = _translated([str(line) for line in axi.get("help") or []], verbs,
-                             verb)
+                             verb, _flags(called))
     lines = [line for line in lines if line in own or not repeats_call(line, called, True)]
     lines = _unfiled_run_lines(axi, _after_a_passing_gate(verb, axi, lines, verbs, called),
                                verbs)
@@ -1164,13 +1235,13 @@ def _filled(lines, own, verb, axi, verbs, called):
     orchestrator's (`orchestrator_for`) and says whose it is."""
     held, options = held_values(axi), call_options(called)
     callers = {**held, "agent": held.get("agent") or options.get("--agent")}
-    orchestrator = orchestrator_for(verb, options) if callers["agent"] else None
+    orchestrator = orchestrator_for(verb, options, _flags(called)) if callers["agent"] else None
     filled = []
     for line in lines:
         mine, values = line in own, callers
         line = _the_call_less(line, verbs, called)
         if orchestrator and _head_words(line)[:1] and \
-                _head_words(line)[0] in _ORCHESTRATOR_CALLS:
+                orchestrators(_head_words(line)[0], _flags(_head_words(line))):
             values = {**callers, "agent": orchestrator}
             line = _said_to_be_the_orchestrators(line)
         filled.append((fix_line(line, verbs, values, options, mine), mine))
@@ -1214,7 +1285,7 @@ def _the_call_less(line, verbs, called):
 ORCHESTRATOR_VARIABLE = "WORKFLOW_ORCHESTRATOR"
 
 
-def orchestrator_for(verb, options):
+def orchestrator_for(verb, options, flags=()):
     """The `--agent` of an orchestrator's command in the answer to `verb`:
     None (the caller's own) when the caller acts as the orchestrator or the
     board holds no role for it; for an agent of another role, the
@@ -1226,7 +1297,8 @@ def orchestrator_for(verb, options):
          or _core._CALLER.caller_role(verb)) if _core is not None else None)
     # Who calls an orchestrator's verb, or reports its plan's quota, acts as
     # the orchestrator: its own id runs as printed.
-    if verb in _ORCHESTRATOR_CALLS or verb == "quota" or role in (None, "ORCHESTRATOR"):
+    if orchestrators(verb, set(flags) | set(options)) or verb == "quota" \
+            or role in (None, "ORCHESTRATOR"):
         # A caller the board holds no role for may be the orchestrator: its
         # own id runs as printed if it is, and is refused if it is not.
         return None
@@ -1269,6 +1341,8 @@ LOST_WRITE_READS = {
     "milestone": _LANDINGS_READ,
     "release-start": "history — the releases: this one reads as started if it was stored",
     "project-meta": "project-meta — the project's facts: this one shows if it was stored",
+    GOAL_VERB: "goal --id <goal> — the goal and its journal: this change shows there if it "
+               "was stored",
     **dict.fromkeys(("test", "auto-ingest", "ingest", "unit", "integration", "module",
                      "e2e", "bdd", "regression"), _RUNS_READ),
 }
@@ -1333,7 +1407,8 @@ def _lost_write_read(line, axi, verbs, called):
     agent = held.get("agent") or options.get("--agent")
     bound = _core._bound_cycle_id(_core.preflight_agents, agent)[1] if _core else None
     held = {**held, "agent": agent,
-            "active-cycle": held.get("active-cycle") or options.get("--cycle") or bound}
+            "active-cycle": held.get("active-cycle") or options.get("--cycle") or bound,
+            "goal": options.get("--id") if called[:1] == [GOAL_VERB] else None}
     if _head_words(line)[0] == "--agent":
         agent = held.get("agent")
         return line.replace("--agent <agentId>", shell_option("--agent", agent), 1) \

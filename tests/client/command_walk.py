@@ -11,7 +11,9 @@ nobody prints never counts.
 
 THE STATES (`WALK_STATES`), each in a project of its own on the one board, so
 what the walk does in one state never disturbs another: nothing filed; a
-release proposed; a CR planned for it; its plan filed and open; its cycle
+release proposed; a CR planned for it; a CR planned for a goal nobody
+registered (`GOAL_NAMED`, the only state whose project names a goal); its
+plan filed and open; its cycle
 active, read by the orchestrator and by an agent bound to it; a run filed; a
 gate passed; a gate failed; the CR closed; the release under way. Each state is set up
 through the client itself, and every setting-up call must be accepted.
@@ -105,6 +107,9 @@ RELEASE = "9.1.0"
 RELEASE_TARGET = "2027-03-01"
 CYCLE_LABEL = "a"
 COMMIT = "deadbeef0000"
+
+#: The goal the walk's goal-naming CR serves.
+WALK_GOAL = "walk-goal"
 
 #: The name the home view is recorded under: the call with no verb at all.
 HOME = "(home view)"
@@ -487,11 +492,15 @@ class Answer:
 @dataclass
 class WalkState:
     """A state of the project: its name, who calls in it, and the setting-up
-    steps that put a fresh project there."""
+    steps that put a fresh project there. `follows_again` names the verbs
+    this state follows again, though an earlier state followed them, when an
+    answer followed in it names them: what they answer here, and nowhere
+    else, leads to a command of its own."""
 
     name: str
     identity: str
     steps: tuple
+    follows_again: tuple = ()
 
 
 def _register_orchestrator(walk, ctx):
@@ -506,6 +515,11 @@ def _propose(walk, ctx):
 def _plan_cr(walk, ctx):
     walk.setup(ctx, "cr-plan", "--cr", CR, "--release", RELEASE, "--wave", "1",
                "--title", "the walk", "--agent", ORCHESTRATOR)
+
+
+def _plan_cr_for_a_goal(walk, ctx):
+    walk.setup(ctx, "cr-plan", "--cr", CR, "--release", RELEASE, "--wave", "1",
+               "--title", "the walk", "--goal", WALK_GOAL, "--agent", ORCHESTRATOR)
 
 
 def _file_plan(walk, ctx):
@@ -564,11 +578,18 @@ _RUN_FILED = _CYCLE_ACTIVE + (_register_agent, _file_run)
 #: The state of a folder with no `.env`: the walk begins there.
 FRESH = "a fresh project, no .env"
 
+#: The one state whose project names a goal: its CR serves `WALK_GOAL`,
+#: which nobody registered. Every other state's project has no goal.
+GOAL_NAMED = "a CR planned for a goal"
+
 WALK_STATES = (
     WalkState(FRESH, ORCHESTRATOR, (_forget_env,)),
     WalkState("nothing filed", ORCHESTRATOR, ()),
     WalkState("a release proposed", ORCHESTRATOR, (_register_orchestrator, _propose)),
     WalkState("a CR planned", ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr)),
+    # The queue there names `goal`: it is followed again, from the home view.
+    WalkState(GOAL_NAMED, ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr_for_a_goal),
+              follows_again=("queue",)),
     WalkState("a plan open", ORCHESTRATOR, _PLAN_OPEN),
     WalkState("a cycle active", ORCHESTRATOR, _CYCLE_ACTIVE),
     WalkState("a cycle active, the agent's own", AGENT, _CYCLE_ACTIVE + (_register_agent,)),
@@ -755,6 +776,8 @@ class ClientWalk:
         self.states = states
         self.answers = []
         self.followed = set()
+        # `(state, verb)` for each verb a state followed again (`follows_again`).
+        self.followed_again = set()
         self.pending = {}
         self.stood_in = dict(stood_in or {})
         self.stood_in_read = set()
@@ -971,6 +994,9 @@ class ClientWalk:
         # its success is what names what follows it.
         frontier = deque([*home.named, *self.pending.values()])
         tried = set()
+        # A verb this state follows again, once, when a followed answer of
+        # this state names it.
+        again = set(state.follows_again)
         while frontier:
             command = frontier.popleft()
             if command.verb == LAST_OF_A_STATE and any(
@@ -980,7 +1006,12 @@ class ClientWalk:
                 continue
             # A verb is followed until one of its lines is accepted; each line
             # of another shape is one more way to it.
-            if command.verb in self.followed or _shape(command.words) in tried \
+            if command.verb in again and "--help" not in command.words and any(
+                    command in a.named for a in self.answers
+                    if a.state == state.name and a.followed):
+                again.discard(command.verb)
+                self.followed_again.add((state.name, command.verb))
+            elif command.verb in self.followed or _shape(command.words) in tried \
                     or "--help" in command.words:
                 # `--help` reads the verb's help, never an envelope.
                 continue
@@ -1181,6 +1212,6 @@ __all__ = [
     "named_commands", "probe_words", "read_envelope", "refused", "repeats_the_call",
     "REFUSED_WHATEVER_DECLARED", "server_addresses", "STAND_IN_EVENT", "StandIn", "STOOD_IN",
     "slot_kind", "unfilled_held", "unknown_flags", "unreached_message", "walk_all",
-    "FRESH", "ORCHESTRATOR_PLACEHOLDER", "ORCHESTRATORS_COMMANDS", "for_want_of_something",
+    "FRESH", "GOAL_NAMED", "WALK_GOAL", "ORCHESTRATOR_PLACEHOLDER", "ORCHESTRATORS_COMMANDS", "for_want_of_something",
     "refused_as_what_a_scratch_project_cannot_have", "warning_codes",
 ]

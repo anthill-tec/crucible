@@ -136,6 +136,16 @@ function newStore(): Snapshot {
   return snapshot(dbPath);
 }
 
+/** `snap` narrowed to the tables `tablesOf` names, so tables a later step adds are not compared. */
+function only(snap: Snapshot, tablesOf: Record<string, string[]>): Snapshot {
+  const keep = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([table]) => table in tablesOf));
+  const indexes = Object.fromEntries(
+    Object.entries(snap.indexes).filter(([, index]) => (JSON.parse(index) as { table: string }).table in tablesOf),
+  );
+  return { userVersion: snap.userVersion, columns: keep(snap.columns), indexes, rows: keep(snap.rows) };
+}
+
 interface MessageRead {
   store: string;
   id: number;
@@ -150,7 +160,7 @@ describe("a store from the build before the messages' reply index", () => {
     expect(before.rows.sandesh_messages!.length).toBe(5);
 
     openAndClose(dbPath);
-    const after = snapshot(dbPath);
+    const after = only(snapshot(dbPath), before.columns);
     expect(after.userVersion).toBeGreaterThan(before.userVersion);
     expect(after.userVersion).toBe(SCHEMA_VERSION);
     expect(after.rows).toEqual(before.rows);
@@ -159,7 +169,7 @@ describe("a store from the build before the messages' reply index", () => {
     expect(gained.length).toBe(1);
     expect(JSON.parse(after.indexes[gained[0]!]!).table).toBe("sandesh_messages");
     for (const name of Object.keys(before.indexes)) expect(after.indexes[name], name).toBe(before.indexes[name]!);
-    expect(after.indexes).toEqual(newStore().indexes);
+    expect(after.indexes).toEqual(only(newStore(), before.columns).indexes);
 
     const opened = snapshot(dbPath);
     openAndClose(dbPath);

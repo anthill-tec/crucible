@@ -4108,3 +4108,77 @@ button.app-run-coverage:hover { color: var(--ink); }
   cursor: pointer;
 }
 .app-tl-fold-mark { display: inline-block; width: 16px; font-size: 15px; line-height: 16px; }
+
+/* A goal a CR names is a button, its name underlined with dots; open, it is
+   framed in orange, as its card is. The frame is always drawn, transparent
+   while closed, so opening moves nothing. */
+.app-goal-button {
+  display: inline;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-family: var(--mono);
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.app-goal-button:hover,
+.app-goal-button:focus-visible { color: var(--ink); }
+.app-goal-button.open {
+  border-color: var(--ember);
+  color: var(--ember);
+}
+/* The goal's card: over the page beside its goal, whole within the window,
+   no taller than half of it, then it scrolls. Its promise is its strongest
+   line; what belongs under it is dim; a thin line, then the figures. */
+.app-goal-card {
+  position: fixed;
+  z-index: 45;
+  box-sizing: border-box;
+  width: 330px;
+  max-width: calc(100vw - 16px);
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--ember);
+  border-radius: 6px;
+  background: var(--bg-1);
+  color: var(--ink-dim);
+  font: 11.5px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.app-goal-card-name { color: var(--ember); font-weight: 600; margin-bottom: 6px; }
+.app-goal-card-withdrawn { color: var(--ink-faint); margin-bottom: 2px; }
+.app-goal-card-promise { color: var(--ink); font: 600 13px/1.4 var(--sans); }
+.app-goal-card-under { color: var(--ink-faint); margin-top: 8px; }
+.app-goal-card-figures {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+/* Words for a screen reader alone. */
+.app-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* A goal with no summary, or none to be read now, says so quietly. */
+.app-goal-card:not([data-summary="registered"]) .app-goal-card-promise {
+  color: var(--ink-dim);
+  font-style: italic;
+  font-weight: 400;
+}

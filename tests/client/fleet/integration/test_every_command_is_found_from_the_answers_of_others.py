@@ -18,6 +18,9 @@ seven walks run at once, each in a project of its own per state.
 - The walk reaches every command, on all seven clients; one more command,
   added to a client and named by no answer, fails it, naming the command and
   the client.
+- `goal` is reached where a CR names a goal nobody registered, its
+  registering line runs as printed, and no answer in a project without goals
+  names it.
 - Every command an answer names is one its client takes; a placeholder is
   never left where the answer holds the value.
 - No `help[]` line and no `error` tells its caller to call a server address,
@@ -56,6 +59,7 @@ from tests.client.command_walk import (
     CR,
     CYCLE_ACTIVE_STEPS,
     FRESH,
+    GOAL_NAMED,
     HOME_VERB,
     ORCHESTRATOR,
     ORCHESTRATOR_PLACEHOLDER,
@@ -65,6 +69,7 @@ from tests.client.command_walk import (
     RELEASE_TARGET,
     REPORTS,
     STOOD_IN,
+    WALK_GOAL,
     ClientWalk,
     WalkState,
     added_verb_environment,
@@ -419,6 +424,45 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         self.assertTrue(message.startswith(f"{ADDED_ON}: "), message)
         self.assertIn(ADDED_VERB, message)
 
+    # -- a goal, found only where one is named --------------------------------
+
+    def test_goal_is_reached_where_a_cr_names_a_goal_and_its_registering_runs_as_printed(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                self.assertIn("goal", sorted(walk.verbs), f"{stack} takes `goal`")
+                # The queue is followed again there because the home view,
+                # followed there, names it: printed lines alone lead to `goal`.
+                home = [a for a in walk.answers if a.state == GOAL_NAMED and a.followed
+                        and not a.called]
+                self.assertTrue(any(c.verb == "queue" for a in home for c in a.named),
+                                f"{stack}: the home view in [{GOAL_NAMED}] names `queue`")
+                self.assertIn((GOAL_NAMED, "queue"), walk.followed_again, stack)
+                self.assertTrue(any(a.followed and a.called[:1] == ("queue",)
+                                    and any(c.verb == "goal" for c in a.named)
+                                    for a in walk.answers if a.state == GOAL_NAMED),
+                                f"{stack}: the queue, followed in [{GOAL_NAMED}], names `goal`")
+                naming = [a for a in walk.answers if a.state == GOAL_NAMED and not a.stood_in
+                          and any(c.verb == "goal" for c in a.named)]
+                self.assertTrue(naming, f"{stack}: an answer in [{GOAL_NAMED}] names `goal`")
+                registering = [c for a in naming for c in a.named
+                               if c.verb == "goal" and "--promise" in c.words
+                               and WALK_GOAL in c.words]
+                self.assertTrue(registering, f"{stack}: a line registers {WALK_GOAL}: "
+                                + "\n".join(a.where() for a in naming))
+                ran = [a for a in walk.answers
+                       if a.state == GOAL_NAMED and a.called[:1] == ("goal",)]
+                self.assertTrue(ran, f"{stack}: the walk ran `goal` in [{GOAL_NAMED}]")
+                refused_goal = [a.where() for a in ran if a.axi.get("ok") is not True]
+                self.assertEqual(refused_goal, [], f"{stack}: each `goal` line ran as printed")
+
+    def test_a_project_without_goals_is_offered_no_goal_line(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                self.assertIn("goal", sorted(walk.verbs), f"{stack} takes `goal`")
+                offered = [f"`{c.text()}` in {a.where()}" for a in walk.answers
+                           if a.state != GOAL_NAMED for c in a.named if c.verb == "goal"]
+                self.assertEqual(offered, [], "\n".join(offered))
+
     # -- a line runs as it stands -------------------------------------------
 
     def test_no_line_an_answer_names_is_refused_as_printed_for_want_of_something(self):
@@ -652,7 +696,10 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                     if verb not in TODAY_HELP_LINES:
                         continue
                     count = len(help_lines(answer.axi))
-                    if count > TODAY_HELP_LINES[verb] + 2:
+                    # Where a CR names a goal, the queue and `cr-plan` gain
+                    # the line that leads to it.
+                    door = int(answer.state == GOAL_NAMED and verb in ("queue", "cr-plan"))
+                    if count > TODAY_HELP_LINES[verb] + 2 + door:
                         long.append(f"{count} lines, today {TODAY_HELP_LINES[verb]}: "
                                     f"{answer.where()}")
                 self.assertEqual(long, [], "\n".join(long))

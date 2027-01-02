@@ -414,6 +414,8 @@ export interface IndicesBoard {
   activity: (url: URL) => Response | Promise<Response>;
   /** The queue the board holds; `QUEUE` when not given. */
   queue?: QueueRow[];
+  /** How `GET …/goals` is answered; unscripted (404) when not given. */
+  goals?: (url: URL) => Response | Promise<Response>;
 }
 
 export function json(status: number, body: unknown): Response {
@@ -442,6 +444,7 @@ function answerFrom(board: IndicesBoard) {
     const p = url.pathname;
     const release = url.searchParams.get("release") ?? "";
     if (/^\/api\/v2\/projects\/[^/]+\/analytics\/activity$/.test(p)) return board.activity(url);
+    if (board.goals !== undefined && /^\/api\/v2\/projects\/[^/]+\/goals(\/|$)/.test(p)) return board.goals(url);
     if (/\/analytics\/velocity$/.test(p)) {
       return json(200, { ok: true, ...PROJECT_WEEK, release, days: [], sampleDays: 0 });
     }
@@ -568,13 +571,13 @@ export function tabs(): HTMLElement[] {
 
 export function tabOf(name: "burndown" | "indices"): HTMLElement {
   const found = tabs().filter((t) => t.getAttribute("data-tab") === name);
-  expect(found, `the analytics pane shows exactly one ${name} tab`).toHaveLength(1);
+  expect(found.length, `the analytics pane shows exactly one ${name} tab`).toBe(1);
   return found[0]!;
 }
 
 export function indicesPane(): HTMLElement {
   const panes = document.querySelectorAll<HTMLElement>('[data-testid="indices-pane"]');
-  expect(panes, "the Indices tab is shown, once").toHaveLength(1);
+  expect(panes.length, "the Indices tab is shown, once").toBe(1);
   return panes[0]!;
 }
 
@@ -590,7 +593,7 @@ export function chipOf(kind: "cr" | "wave" | "release"): HTMLElement {
   const chips = Array.from(indicesPane().querySelectorAll<HTMLElement>('[data-testid="indices-scope-chip"]')).filter(
     (c) => c.getAttribute("data-scope-kind") === kind,
   );
-  expect(chips, `the Indices tab shows exactly one ${kind} chip`).toHaveLength(1);
+  expect(chips.length, `the Indices tab shows exactly one ${kind} chip`).toBe(1);
   return chips[0]!;
 }
 
@@ -599,7 +602,7 @@ export function chosenKind(): string {
   const pressed = Array.from(indicesPane().querySelectorAll<HTMLElement>('[data-testid="indices-scope-chip"]')).filter(
     (c) => c.getAttribute("aria-pressed") === "true",
   );
-  expect(pressed, "exactly one scope chip is chosen").toHaveLength(1);
+  expect(pressed.length, "exactly one scope chip is chosen").toBe(1);
   return pressed[0]!.getAttribute("data-scope-kind") ?? "";
 }
 
@@ -616,7 +619,7 @@ export async function choose(kind: "cr" | "wave" | "release", value: string, rel
   const options = (await optionsOf(kind)).filter(
     (o) => o.getAttribute("data-value") === value && (release === undefined || o.getAttribute("data-release") === release),
   );
-  expect(options, `the ${kind} chip offers ${value} once`).toHaveLength(1);
+  expect(options.length, `the ${kind} chip offers ${value} once`).toBe(1);
   await actThenSettle(() => options[0]!.click());
 }
 
@@ -640,14 +643,14 @@ export function indexOf(name: string): HTMLElement {
   const found = Array.from(indicesPane().querySelectorAll<HTMLElement>('[data-testid="indices-index"]')).filter(
     (i) => i.getAttribute("data-index") === name,
   );
-  expect(found, `the Indices tab shows the ${name} index once`).toHaveLength(1);
+  expect(found.length, `the Indices tab shows the ${name} index once`).toBe(1);
   return found[0]!;
 }
 
 /** The [restsOn, of] the index says. */
 export function restsOn(index: HTMLElement): number[] {
   const found = index.querySelectorAll('[data-testid="indices-rests-on"]');
-  expect(found, `${index.getAttribute("data-index")} says once what it rests on`).toHaveLength(1);
+  expect(found.length, `${index.getAttribute("data-index")} says once what it rests on`).toBe(1);
   return numbersIn(squash(found[0]));
 }
 
@@ -661,7 +664,7 @@ export function figureEl(root: HTMLElement, name: string): HTMLElement {
   const found = Array.from(root.querySelectorAll<HTMLElement>('[data-testid="indices-figure"]')).filter(
     (f) => f.getAttribute("data-figure") === name && !insideRowOrPart(f, root),
   );
-  expect(found, `${root.getAttribute("data-index") ?? root.getAttribute("data-testid")} shows its ${name} once`).toHaveLength(1);
+  expect(found.length, `${root.getAttribute("data-index") ?? root.getAttribute("data-testid")} shows its ${name} once`).toBe(1);
   return found[0]!;
 }
 
@@ -686,7 +689,7 @@ export function partOf(index: HTMLElement, part: string): HTMLElement {
   const found = Array.from(index.querySelectorAll<HTMLElement>('[data-testid="indices-part"]')).filter(
     (p) => p.getAttribute("data-part") === part,
   );
-  expect(found, `spend per accepted AC shows its ${part} part once`).toHaveLength(1);
+  expect(found.length, `spend per accepted AC shows its ${part} part once`).toBe(1);
   return found[0]!;
 }
 
@@ -696,19 +699,19 @@ export function rowsOf(root: HTMLElement): HTMLElement[] {
 
 export function keyOf(rowEl: HTMLElement): string {
   const keys = rowEl.querySelectorAll('[data-testid="indices-row-key"]');
-  expect(keys, "a row names its entry once").toHaveLength(1);
+  expect(keys.length, "a row names its entry once").toBe(1);
   return squash(keys[0]);
 }
 
 export function rowKeyed(root: HTMLElement, key: string): HTMLElement {
   const found = rowsOf(root).filter((r) => r.getAttribute("data-no-goal") !== "true" && keyOf(r) === key);
-  expect(found, `exactly one row for ${key}`).toHaveLength(1);
+  expect(found.length, `exactly one row for ${key}`).toBe(1);
   return found[0]!;
 }
 
 export function groups(): HTMLElement {
   const found = indicesPane().querySelectorAll<HTMLElement>('[data-testid="indices-groups"]');
-  expect(found, "the Indices tab shows the scope's spend by grouping once").toHaveLength(1);
+  expect(found.length, "the Indices tab shows the scope's spend by grouping once").toBe(1);
   return found[0]!;
 }
 
@@ -734,14 +737,14 @@ export function groupingChips(): HTMLElement[] {
 
 export function groupingChipOf(by: Grouping): HTMLElement {
   const found = groupingChips().filter((c) => c.getAttribute("data-grouping") === by);
-  expect(found, `the Indices tab shows exactly one ${by} grouping chip`).toHaveLength(1);
+  expect(found.length, `the Indices tab shows exactly one ${by} grouping chip`).toBe(1);
   return found[0]!;
 }
 
 /** The grouping of the chip that is pressed, which must be exactly one. */
 export function chosenGrouping(): string {
   const pressed = groupingChips().filter((c) => c.getAttribute("aria-pressed") === "true");
-  expect(pressed, "exactly one grouping chip is chosen").toHaveLength(1);
+  expect(pressed.length, "exactly one grouping chip is chosen").toBe(1);
   return pressed[0]!.getAttribute("data-grouping") ?? "";
 }
 

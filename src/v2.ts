@@ -26,10 +26,12 @@ import {
   planChangeHints,
   projectDeleteHints,
   projectMetadataHints,
+  goalHints,
   roadmapHints,
   orchestratorEventHints,
   messageHints,
   sessionHints,
+  shellOption,
   waveHints,
 } from "./hints.ts";
 import {
@@ -45,6 +47,7 @@ import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
 import { got } from "./report-fields.ts";
 import { resolvePrices } from "./prices.ts";
 import { isBudget, queueSpend } from "./wave-budgets.ts";
+import { parseGoalWrite } from "./goals.ts";
 import { parseQuotaReport } from "./plan-quota.ts";
 import { TIMELINE_MOST_MS, scopedCrs, statusReadingOf, timelineRead } from "./timeline.ts";
 import type { TimelineData, TimelineScope } from "./timeline.ts";
@@ -444,6 +447,12 @@ const ROADMAP_REFUSAL: OrchestratorRefusal = {
 const PROJECT_METADATA_REFUSAL: OrchestratorRefusal = {
   work: "a project metadata write",
   help: projectMetadataHints.notOrchestrator,
+};
+
+/** A goal's registration, change and withdrawal are orchestrator work. */
+const GOAL_REFUSAL: OrchestratorRefusal = {
+  work: "a goal's registration, change or withdrawal",
+  help: goalHints.notOrchestrator,
 };
 
 /** CR-CRU-165 §S1/§S2 — a plan change is orchestrator work. */
@@ -3436,7 +3445,7 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
     if (error instanceof UnmatchedRepairError) {
       return fail(409, error.message, {
         heldCommits: error.heldCommits,
-        help: milestoneHints.unmatchedRepair(error.label ?? "<label>"),
+        help: milestoneHints.unmatchedRepair(error.label),
       });
     }
     throw error;
@@ -5924,7 +5933,7 @@ async function handleReleaseStart(
     return result.refused === "shipped"
       ? fail(409, `release ${label} has shipped; a shipped release does not start`)
       : fail(404, `release ${label} is not proposed; release-propose it first`, {
-          help: [`release-propose --label ${label} --target <YYYY-MM-DD>`],
+          help: [`release-propose ${shellOption("--label", label)} --target <YYYY-MM-DD>`],
         });
   }
   const { event, changed } = result;
@@ -6525,6 +6534,79 @@ async function handleProjectDelete(store: Store, key: string, req: Request): Pro
     return fail(500, `project deletion failed and was rolled back whole: ${String(error)}`);
   }
   return json({ ok: true, changed: true, deleted });
+}
+
+/** The goals CRs of the project's queue name, once each, in the queue's order. */
+function namedGoals(store: Store, projectKey: string): string[] {
+  const named: string[] = [];
+  for (const entry of store.listQueue(projectKey)) {
+    if (entry.goal !== undefined && !named.includes(entry.goal)) named.push(entry.goal);
+  }
+  return named;
+}
+
+/**
+ * GET …/projects/<key>/goals: every goal of the project, withdrawn ones too,
+ * in the order first registered, and apart the ids its CRs name that nobody
+ * registered. Open to any reader.
+ */
+function handleGoalsGet(store: Store, key: string, req: Request, url: URL): Response {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  const goals = store.listGoals(pk.key);
+  const registered = new Set(goals.map((goal) => goal.id));
+  const undescribed = namedGoals(store, pk.key).filter((id) => !registered.has(id));
+  return reply(req, url, { ok: true, goals, undescribed });
+}
+
+/**
+ * GET …/projects/<key>/goals/<id>: one goal with its journal, newest last. A
+ * goal only a CR names answers its id alone and an empty journal; any other
+ * is 404. Open to any reader.
+ */
+function handleGoalGet(store: Store, key: string, segment: string, req: Request, url: URL): Response {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  let id: string;
+  try {
+    id = decodeURIComponent(segment);
+  } catch {
+    return fail(400, `the goal's id in the path is not valid percent-encoding: ${segment}`, { help: goalHints.input });
+  }
+  const held = store.getGoal(pk.key, id);
+  if (held !== undefined) return reply(req, url, { ok: true, ...held });
+  if (namedGoals(store, pk.key).includes(id)) return reply(req, url, { ok: true, goal: { id }, journal: [] });
+  return fail(404, `unknown goal: ${id} — neither registered nor named by a CR of this project`, {
+    help: goalHints.unknownGoal(id),
+  });
+}
+
+/**
+ * POST …/projects/<key>/goals {agentId, goal, promise?, under?} registers or
+ * changes a goal; {agentId, goal, withdraw: true} withdraws one. Order: the
+ * project, the caller by `cr-plan`'s one rule, every field, and only then the
+ * store's one-transaction write. A CR's goal is never read or changed here.
+ */
+async function handleGoalPost(store: Store, key: string, req: Request): Promise<Response> {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body", { help: hints.malformedBody });
+  const caller = requireOrchestrator(store, pk.key, body, GOAL_REFUSAL);
+  if ("fail" in caller) return caller.fail;
+  const write = parseGoalWrite(body as Record<string, unknown>);
+  if ("field" in write) return fail(400, write.error, { help: goalHints.input });
+  const outcome = store.writeGoal(pk.key, write, caller.agentId);
+  if ("refused" in outcome) {
+    return outcome.refused === "not-registered"
+      ? fail(404, `goal ${write.goal} is not registered — only a registered goal can be withdrawn`, {
+          help: goalHints.unknownGoal(write.goal),
+        })
+      : fail(400, `\`promise\` is required the first time goal ${write.goal} is registered`, {
+          help: goalHints.input,
+        });
+  }
+  return json({ ok: true, changed: outcome.changed, goal: outcome.goal });
 }
 
 // §S2 — a metadata key is an environment-variable name.
@@ -7345,6 +7427,14 @@ export function handleV2(
     }
     // §S2/§S3 — the project's metadata map: an open read and an
     // orchestrator-only write, on the same path.
+    // A project's goals: open reads and an orchestrator-only write.
+    if (segments.length === 2 && segments[1] === "goals") {
+      if (req.method === "GET") return handleGoalsGet(store, segments[0]!, req, url);
+      if (req.method === "POST") return handleGoalPost(store, segments[0]!, req);
+    }
+    if (segments.length === 3 && segments[1] === "goals" && req.method === "GET") {
+      return handleGoalGet(store, segments[0]!, segments[2]!, req, url);
+    }
     if (segments.length === 2 && segments[1] === "metadata") {
       if (req.method === "GET") {
         return handleProjectMetadataGet(store, segments[0]!, req, url);

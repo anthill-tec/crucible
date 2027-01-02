@@ -1746,7 +1746,100 @@ is written, its declarations included. The same values given again are
 accepted.
 
 **The goal it serves.** `--goal <id>` names the goal, in the project's own
-words; the board keeps it as given and reads nothing into it.
+words; the board keeps it as given and reads nothing into it. What the goal
+means is the project's own registration, below; a CR's goal is never refused
+or changed by it.
+
+**A project's goals.** An orchestrator registers a goal under the id its CRs
+name, with its promise in one sentence and what belongs under it, and can
+change and withdraw it; anyone reads them. Every client does it with `goal`:
+
+```bash
+# every goal, and the goals CRs name that nobody registered (no --agent)
+.venv/bin/python clients/python-crucible.py goal
+# one goal whole, and its journal, newest last
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance
+# register, or change; --under alone changes what belongs under a registered one
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance \
+  --promise "The board shows what a project is doing, at a glance." \
+  --under "The Roadmap's table, the cards of a release." --agent <orchestrator>
+# withdraw it
+.venv/bin/python clients/python-crucible.py goal --id at-a-glance --withdraw --agent <orchestrator>
+```
+
+A write's answer says `changed`, and its plain line is `goal: ok=True
+goal=<id> changed=<bool>`. A text that begins with a dash is given as
+`--promise=-5% …`. A write without `--agent`, `--withdraw` beside a text, or a
+text without `--id` is refused before anything is sent (exit 2); the board's
+refusals come through in its words (exit 1). The answers lead to it: the queue
+names `goal` where a CR names a goal, and `cr-plan --goal <id>` for a goal
+nobody registered names its registering, `goal --id <id> --promise "<words>"
+--agent <caller>`. `--fields author,at` and `--full` widen the listing as the
+queue's do. The same on the board's routes:
+
+```bash
+# register, or change: `promise` the first time, then either may be left out
+curl -s -X POST "http://<host>:<port>/api/v2/projects/<key>/goals" \
+  -H 'content-type: application/json' \
+  -d '{"agentId":"<orchestrator>","goal":"at-a-glance",
+       "promise":"The board shows what a project is doing, at a glance.",
+       "under":"The Roadmap'\''s table, the cards of a release."}'
+# {"ok":true,"changed":true,"goal":{"id":"at-a-glance","promise":…,"under":…,"author":"<orchestrator>","at":…}}
+# withdraw: it stays listed, marked, with its promise; registered again, it stands again
+curl -s -X POST "http://<host>:<port>/api/v2/projects/<key>/goals" \
+  -H 'content-type: application/json' \
+  -d '{"agentId":"<orchestrator>","goal":"at-a-glance","withdraw":true}'
+# every goal, in the order first registered, and the ids CRs name that nobody registered
+curl -s "http://<host>:<port>/api/v2/projects/<key>/goals"
+# {"ok":true,"goals":[{"id":"at-a-glance",…,"withdrawn":true}],"undescribed":["speed"]}
+# one goal and its journal, newest last; the id is URL-encoded
+curl -s "http://<host>:<port>/api/v2/projects/<key>/goals/at-a-glance"
+# {"ok":true,"goal":{…},"journal":[{"promise":…,"author":…,"at":…},{…,"withdrawn":true}]}
+```
+
+- A promise is one line of 1 to 200 characters, what belongs under it one line
+  of 1 to 400, each not all blanks and with no control character, as an id; a
+  line breaks at U+0085, U+2028 and U+2029 too. They are counted as code points
+  and kept as written, never cut. An id is
+  text of 1 to 100 characters, not all blanks, with no control character, and is
+  compared as written: `At-a-glance` is another goal than `at-a-glance`.
+- Refused with 400 naming the field: no goal or a bad id, a missing first
+  promise, a bad promise or `under`, an unknown field, and `withdraw` beside a
+  text. Withdrawing a goal never registered is 404. The writer must be a live
+  registered orchestrator of the project, refused as `cr-plan` refuses one.
+  Nothing is written on a refusal.
+- Sent again as it stands, a write answers `changed: false` and journals
+  nothing. Each change journals the goal as it became, whole, with its author
+  and the board's time, and tells an open page to read anew. Only the project's
+  deletion removes a goal or its journal.
+- A goal only a CR names reads `{"id":…}` with an empty journal; any other
+  unknown id is 404.
+
+**A goal's card.** On the page a goal is a button, its name underlined with
+dots, wherever it is named: the Roadmap's table and *Work by goal* on the
+Indices tab. The phone's Roadmap cards name no goal. With the mouse or the
+focus on it, its title is the promise in one line, with *withdrawn* in front
+where it was withdrawn. A click, Enter, Space or a tap opens its card beside it,
+framed in orange as the button is: the name, the promise, what belongs under it
+(dim), then the figures. Escape, a click or tap elsewhere, a second click,
+another goal's opening or leaving the tab closes it, and the focus stays where
+it was: on the button, or where it moved on to; from nowhere, Escape brings it
+to the button. A redraw that takes the goal's button away closes its card. A
+click on a goal in the table neither selects nor opens its row.
+
+- **The figures** are of the queue the page holds, for the release on show:
+  `1.1.0: 7 CRs, 47 points, 21 merged`. They count the CRs of that release that
+  name the goal, leaving out voided and superseded ones, then their points, then
+  the points of those merged (`COMPLETED` or `COMPLETED_UNTRACKED`). A CR
+  without points counts as a CR and adds `, 1 without points`. With no release
+  registered they read `all releases: …`. On the Indices tab they are of the
+  scope's release: the release itself, a wave's release, or a CR's release.
+- A goal nobody registered says *no summary for this goal*. A withdrawn one says
+  *withdrawn* above its promise as it last was. Until the goals have been read,
+  or where that read failed, the card says *its summary can't be read now*. In
+  each case the figures still stand.
+- The page reads `GET …/goals` once, with a queue that names a goal, and again
+  whenever the feed says the queue changed. It never reads the goals one by one.
 
 **The CRs it corrects.** `--corrects <cr>[,<cr>…]` names them, comma-separated.
 A CR cannot correct itself: the board refuses it, and the client shows that
@@ -3135,8 +3228,8 @@ The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
 ```text
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v37)
-[crucible] migrated store schema v0 -> v37 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v38)
+[crucible] migrated store schema v0 -> v38 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and

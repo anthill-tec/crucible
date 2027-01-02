@@ -169,6 +169,9 @@
     // the page is open, never in the address.
     const indicesScope = van.state(null);
     const indicesBy = van.state("role");
+    // The project's goals as `GET …/goals` answers them (`{goals, undescribed}`),
+    // read with its queue; null until they have come, or where that read failed.
+    const goalsRead = van.state(null);
     const indicesPicker = van.state(null);
     const indicesHeld = van.state(null);
     // The project whose queue, releases and proposals have been read since
@@ -381,6 +384,7 @@
       indicesScope.val = null;
       indicesPicker.val = null;
       indicesHeld.val = null;
+      goalsRead.val = null;
       roadmapLanded.val = null;
       // CR-CRU-028 §S2 — bucket keys (YYYY-MM-DD / week-N / month-YYYY-MM) are
       // deterministic and collide across projects, so a leftover open drill
@@ -1051,9 +1055,11 @@
         return;
       }
       const key = encodeURIComponent(state.route.projectKey);
+      let goalsDone = null;
       try {
         const body = await getJson(`/api/v2/projects/${key}/queue`);
         vanX.replace(state.queue, () => body.entries ?? []);
+        goalsDone = refetchGoals(state.route.projectKey, body.entries ?? []);
       } catch {
         // Keep the last-known queue visible while the route is unreachable.
       }
@@ -1082,6 +1088,24 @@
         roadmapLanded.val = state.route.projectKey;
       }
       await refetchAnalytics();
+      await goalsDone;
+    }
+
+    // The project's goals, read once with a queue that names one, and so again
+    // whenever the queue is read anew; never goal by goal. An answer that lands
+    // after the page moved to another project is dropped.
+    async function refetchGoals(projectKey, entries) {
+      if (!entries.some((entry) => typeof entry?.goal === "string" && entry.goal.trim() !== "")) return;
+      let read = null;
+      try {
+        const body = await getJson(`/api/v2/projects/${encodeURIComponent(projectKey)}/goals`);
+        if (Array.isArray(body?.goals)) read = { goals: body.goals, undescribed: Array.isArray(body.undescribed) ? body.undescribed : [] };
+      } catch {
+        // A failed read is shown, not hidden: each card says its summary can't be read now.
+        read = null;
+      }
+      if (state.route.page !== "workspace" || state.route.projectKey !== projectKey) return;
+      goalsRead.val = read;
     }
 
     // CR-CRU-022 §S5 — the release the Roadmap focuses, by the strip's own
@@ -5205,6 +5229,207 @@
         ),
       );
 
+    // ── A goal's button and its card, wherever a goal is named ─────────────
+    // A goal a CR names is a button. Under the mouse or the focus its title
+    // says the promise in one line; a click, Enter, Space or a tap opens its
+    // card beside it: one card for the page, outside the table, made once and
+    // filled (`goalCard`, app-logic). Escape, a press elsewhere, a second
+    // click, another goal's opening and leaving the tab close it. Its words
+    // reach a screen reader by a polite live region, so the focus stays on the
+    // button and nothing is trapped; the card holds nothing to focus.
+    const GOAL_CARD_ID = "goal-card";
+    const GOAL_CARD_GAP_PX = 6;
+    const GOAL_CARD_EDGE_PX = 8;
+    // The open card as `{ key, goal, facts, anchor }`: `key` names one button
+    // (the same goal on another row is another opening), `facts` says what its
+    // card says, `anchor` is the button drawn for it now.
+    const goalCardOpen = van.state(null);
+    let goalCardEl = null;
+    let goalCardLive = null;
+    // While a card is open, every redraw of the page is watched: one that takes
+    // its goal's button away closes it in the same frame, with no scroll.
+    const goalCardWatch = new MutationObserver(() => {
+      const open = goalCardOpen.rawVal;
+      if (open !== null && !open.anchor.isConnected) goalCardClose();
+    });
+
+    const goalCardLiveRegion = () => {
+      if (goalCardLive === null) goalCardLive = div({ class: "app-sr-only", "aria-live": "polite" });
+      if (!goalCardLive.isConnected) document.body.append(goalCardLive);
+      return goalCardLive;
+    };
+
+    const goalCardFill = () => {
+      const open = goalCardOpen.rawVal;
+      if (open === null || goalCardEl === null) return;
+      const f = open.facts();
+      const part = (name, ...children) => div({ "data-testid": `goal-card-${name}`, class: `app-goal-card-${name}` }, ...children);
+      goalCardEl.setAttribute("data-goal", f.goal);
+      goalCardEl.setAttribute("data-summary", f.summary);
+      goalCardEl.replaceChildren(
+        ...[
+          part("name", bdi(f.goal)),
+          f.withdrawn ? part("withdrawn", "withdrawn") : null,
+          part("promise", f.summary === "registered" ? bdi(f.promise) : f.promise),
+          f.under === null ? null : part("under", bdi(f.under)),
+          part("figures", f.figures),
+        ].filter((n) => n !== null),
+      );
+      goalCardLiveRegion().replaceChildren(
+        ...[f.goal, f.withdrawn ? "withdrawn" : null, f.promise, f.under, f.figures].filter((t) => t !== null).map((t) => div(t)),
+      );
+    };
+
+    // Beside its goal: below where there is room, else above, else on the
+    // roomier side scrolling within itself; whole within the window and no
+    // taller than half of it, its right edge by the goal's where it fits.
+    const goalCardPlace = () => {
+      const open = goalCardOpen.rawVal;
+      if (open === null || goalCardEl === null) return;
+      if (!open.anchor.isConnected) {
+        goalCardClose();
+        return;
+      }
+      const card = goalCardEl;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      card.style.maxWidth = `${Math.max(0, vw - 2 * GOAL_CARD_EDGE_PX)}px`;
+      card.style.maxHeight = `${Math.floor(vh / 2)}px`;
+      const r = open.anchor.getBoundingClientRect();
+      let c = card.getBoundingClientRect();
+      const below = vh - GOAL_CARD_EDGE_PX - (r.bottom + GOAL_CARD_GAP_PX);
+      const above = r.top - GOAL_CARD_GAP_PX - GOAL_CARD_EDGE_PX;
+      const side = c.height <= below ? "below" : c.height <= above ? "above" : below >= above ? "below" : "above";
+      const room = Math.max(0, side === "below" ? below : above);
+      if (c.height > room) {
+        card.style.maxHeight = `${Math.floor(Math.min(room, vh / 2))}px`;
+        c = card.getBoundingClientRect();
+      }
+      const top = side === "below" ? r.bottom + GOAL_CARD_GAP_PX : r.top - GOAL_CARD_GAP_PX - c.height;
+      const left = Math.min(Math.max(GOAL_CARD_EDGE_PX, r.right - c.width), Math.max(GOAL_CARD_EDGE_PX, vw - GOAL_CARD_EDGE_PX - c.width));
+      card.setAttribute("data-side", side);
+      card.style.left = `${Math.round(left)}px`;
+      card.style.top = `${Math.round(top)}px`;
+    };
+
+    function goalCardClose(focusBack = false) {
+      const open = goalCardOpen.rawVal;
+      if (open === null) return;
+      open.anchor.removeAttribute("aria-controls");
+      goalCardOpen.val = null;
+      goalCardWatch.disconnect();
+      window.removeEventListener("resize", goalCardPlace);
+      document.removeEventListener("scroll", goalCardPlace, true);
+      goalCardEl?.remove();
+      goalCardLive?.replaceChildren();
+      if (focusBack && open.anchor.isConnected) open.anchor.focus();
+    }
+
+    const goalCardShow = (key, goal, facts, anchor) => {
+      goalCardClose();
+      if (goalCardEl === null) goalCardEl = div({ id: GOAL_CARD_ID, "data-testid": "goal-card", class: "app-goal-card" });
+      goalCardOpen.val = { key, goal, facts, anchor };
+      anchor.setAttribute("aria-controls", GOAL_CARD_ID);
+      // Kept beside its goal while the page scrolls or the window changes.
+      window.addEventListener("resize", goalCardPlace);
+      document.addEventListener("scroll", goalCardPlace, true);
+      document.body.append(goalCardEl);
+      goalCardWatch.observe(document.body, { childList: true, subtree: true });
+      goalCardEl.scrollTop = 0;
+      goalCardFill();
+      goalCardPlace();
+    };
+
+    // The goal button. `key` names this place of the goal; `facts` answers its
+    // card's facts (`goalCard`) for the release on show. A card is this
+    // button's while its place names the same goal: a place redrawn with
+    // another goal is another button, and the card of the one it lost closes.
+    const GoalButton = (goal, key, facts) => {
+      goalCardLiveRegion();
+      const isOpenHere = (open) => open !== null && open !== undefined && open.key === key && open.goal === goal;
+      const opened = () => isOpenHere(goalCardOpen.val);
+      const el = button(
+        {
+          type: "button",
+          "data-testid": "goal-button",
+          "data-goal": goal,
+          "aria-label": goal,
+          "aria-expanded": () => String(opened()),
+          title: () => facts().title,
+          class: () => `app-goal-button${opened() ? " open" : ""}`,
+          onclick: (ev) => {
+            // A goal is never also a click on its row.
+            ev.stopPropagation();
+            if (isOpenHere(goalCardOpen.rawVal)) goalCardClose();
+            else goalCardShow(key, goal, facts, ev.currentTarget);
+          },
+        },
+        bdi(goal),
+      );
+      // Drawn again while its card is open, the card keeps to its new self.
+      const open = goalCardOpen.rawVal;
+      if (isOpenHere(open)) {
+        open.anchor = el;
+        open.facts = facts;
+        el.setAttribute("aria-controls", GOAL_CARD_ID);
+        queueMicrotask(() => {
+          goalCardFill();
+          goalCardPlace();
+        });
+      }
+      return el;
+    };
+
+    // The goals read anew: an open card says what they say now.
+    van.derive(() => {
+      void goalsRead.val;
+      if (goalCardOpen.rawVal !== null) goalCardFill();
+    });
+    // Leaving the tab, or the page, closes the card.
+    let goalCardWhere = null;
+    van.derive(() => {
+      const where = [state.route.page, state.route.projectKey, state.workspaceTab, state.route.indices === true].join("|");
+      if (where === goalCardWhere) return;
+      goalCardWhere = where;
+      goalCardClose();
+    });
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        const open = goalCardOpen.rawVal;
+        if (e.key !== "Escape" || open === null) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        // The focus comes back to the goal only from nothing or from the
+        // goal itself; moved on anywhere else, it stays where it is.
+        const focus = document.activeElement;
+        goalCardClose(focus === null || focus === document.body || focus === open.anchor);
+      },
+      true,
+    );
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        const open = goalCardOpen.rawVal;
+        if (open === null) return;
+        if (e.target instanceof Node && (goalCardEl?.contains(e.target) || open.anchor.contains(e.target))) return;
+        goalCardClose();
+      },
+      true,
+    );
+
+    // The CRs of `release` by the Roadmap's own membership rule; the whole
+    // queue where no release is named.
+    const goalCardEntriesOf = (release) => {
+      const entries = Array.from(state.queue, (entry) => ({ ...entry }));
+      if (release === undefined || release === null) return entries;
+      const releases = Array.from(state.releases);
+      const gate = L.releaseStripGates(releases, Array.from(state.releaseProposals)).find((g) => g.version === release);
+      return gate === undefined
+        ? entries.filter((entry) => entry.release === release)
+        : L.focusedReleaseView(gate, releases, entries).members;
+    };
+
     // §S5 — the row grammar: CR id + BRIEF title + bare depends-on + status +
     // cycle overlay, plus AC12's two conditional columns and AC27's lifecycle.
     // The full title used to ride every row, which §S5 calls out as bloat —
@@ -5466,10 +5691,12 @@
         cellWith("acs", { "data-acs-state": acs.state }, acs.text),
         cellWith(
           "goal",
+          { "data-goal-state": goal === null ? "none" : "declared" },
           goal === null
-            ? { "data-goal-state": "none" }
-            : { "data-goal-state": "declared", title: goal },
-          goal ?? "—",
+            ? "—"
+            : GoalButton(goal, `roadmap|${entry.cr}`, () =>
+                L.goalCard(goal, goalsRead.val, opts.goalScope.entries, opts.goalScope.release),
+              ),
         ),
         cell("repairs", repairs),
         cell("wave", entry.wave),
@@ -5560,6 +5787,8 @@
       // it is not in this region. Last row wins on a duplicated id: a repeated
       // CR is a queue defect this render neither hides nor adjudicates.
       const positionOf = new Map(rows.map((entry, at) => [entry.cr, at]));
+      // A goal's figures are those of the release on show, of all releases where none is.
+      const goalScope = { entries: rows, release: view === null || view.version === "" ? null : view.version };
       rows.forEach((entry, at) => {
         const wave = waveOf(entry);
         if (waveChrome && wave !== undefined && !headed.has(wave)) {
@@ -5578,6 +5807,7 @@
             multiTrack,
             plan: planFor(entry),
             queue: entries,
+            goalScope,
             lateDeps: roadmapLateDeps(entry, positionOf, at),
           }),
         );
@@ -7821,7 +8051,7 @@
     const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
     // A count agrees with its noun: 1 CR, 2 CRs.
-    const noun = (n, word) => (n === 1 ? word : `${word}s`);
+    const noun = L.noun;
 
     const IndexFigure = (name, value, fmt = fmtCount) =>
       span(
@@ -8032,7 +8262,17 @@
           "workByGoal",
           "Work by goal",
           goals,
-          goalNames.map((g) => IndexRow(g, {}, IndexFigure("count", goals.byGoal[g]), ` ${noun(goals.byGoal[g], "CR")}`)),
+          goalNames.map((g) =>
+            IndexRow(
+              GoalButton(g, `indices|${g}`, () => {
+                const release = indicesScopeRelease(indicesScopeShown()) ?? null;
+                return L.goalCard(g, goalsRead.val, goalCardEntriesOf(release), release);
+              }),
+              {},
+              IndexFigure("count", goals.byGoal[g]),
+              ` ${noun(goals.byGoal[g], "CR")}`,
+            ),
+          ),
           IndexRow(
             "no goal declared",
             { "data-no-goal": "true" },
