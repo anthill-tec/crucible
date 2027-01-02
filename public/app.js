@@ -5246,6 +5246,12 @@
     const goalCardOpen = van.state(null);
     let goalCardEl = null;
     let goalCardLive = null;
+    // While a card is open, every redraw of the page is watched: one that takes
+    // its goal's button away closes it in the same frame, with no scroll.
+    const goalCardWatch = new MutationObserver(() => {
+      const open = goalCardOpen.rawVal;
+      if (open !== null && !open.anchor.isConnected) goalCardClose();
+    });
 
     const goalCardLiveRegion = () => {
       if (goalCardLive === null) goalCardLive = div({ class: "app-sr-only", "aria-live": "polite" });
@@ -5311,6 +5317,7 @@
       if (open === null) return;
       open.anchor.removeAttribute("aria-controls");
       goalCardOpen.val = null;
+      goalCardWatch.disconnect();
       window.removeEventListener("resize", goalCardPlace);
       document.removeEventListener("scroll", goalCardPlace, true);
       goalCardEl?.remove();
@@ -5327,16 +5334,20 @@
       window.addEventListener("resize", goalCardPlace);
       document.addEventListener("scroll", goalCardPlace, true);
       document.body.append(goalCardEl);
+      goalCardWatch.observe(document.body, { childList: true, subtree: true });
       goalCardEl.scrollTop = 0;
       goalCardFill();
       goalCardPlace();
     };
 
     // The goal button. `key` names this place of the goal; `facts` answers its
-    // card's facts (`goalCard`) for the release on show.
+    // card's facts (`goalCard`) for the release on show. A card is this
+    // button's while its place names the same goal: a place redrawn with
+    // another goal is another button, and the card of the one it lost closes.
     const GoalButton = (goal, key, facts) => {
       goalCardLiveRegion();
-      const opened = () => goalCardOpen.val?.key === key;
+      const isOpenHere = (open) => open !== null && open !== undefined && open.key === key && open.goal === goal;
+      const opened = () => isOpenHere(goalCardOpen.val);
       const el = button(
         {
           type: "button",
@@ -5349,7 +5360,7 @@
           onclick: (ev) => {
             // A goal is never also a click on its row.
             ev.stopPropagation();
-            if (goalCardOpen.rawVal?.key === key) goalCardClose();
+            if (isOpenHere(goalCardOpen.rawVal)) goalCardClose();
             else goalCardShow(key, goal, facts, ev.currentTarget);
           },
         },
@@ -5357,7 +5368,7 @@
       );
       // Drawn again while its card is open, the card keeps to its new self.
       const open = goalCardOpen.rawVal;
-      if (open !== null && open.key === key) {
+      if (isOpenHere(open)) {
         open.anchor = el;
         open.facts = facts;
         el.setAttribute("aria-controls", GOAL_CARD_ID);
