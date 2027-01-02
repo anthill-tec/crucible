@@ -52,22 +52,26 @@ const WRITE_FIELDS: ReadonlySet<string> = new Set(["agentId", "goal", "promise",
 // U+0000–U+001F and U+007F.
 const CONTROL = /[\u0000-\u001F\u007F]/u;
 const BLANKS = /^\s*$/u;
-const LINE_BREAK = /[\r\n]/u;
+// The breaks of a line besides CR and LF, which are control characters.
+const LINE_BREAK = /[\u0085\u2028\u2029]/u;
 
 function codePoints(text: string): number {
   return [...text].length;
 }
 
-/** One line of 1 to `max` code points, taken as written. */
+/** The one rule of a goal's texts: 1 to `max` code points, not all blanks, with no control character, taken as written. */
+function isText(value: unknown, max: number): value is string {
+  return typeof value === "string" && !BLANKS.test(value) && codePoints(value) <= max && !CONTROL.test(value);
+}
+
+/** Such a text on one line. */
 function isLine(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length > 0 && !LINE_BREAK.test(value) && codePoints(value) <= max;
+  return isText(value, max) && !LINE_BREAK.test(value);
 }
 
 /** A goal's id: text of 1 to 100 characters, not all blanks, with no control character. */
 export function isGoalId(value: unknown): value is string {
-  return (
-    typeof value === "string" && !BLANKS.test(value) && codePoints(value) <= MAX_ID && !CONTROL.test(value)
-  );
+  return isText(value, MAX_ID);
 }
 
 /** A goal's promise: one line of 1 to 200 code points. */
@@ -101,10 +105,10 @@ export function parseGoalWrite(body: Record<string, unknown>): GoalWrite | GoalF
     return { goal, withdraw: true };
   }
   if (body.promise !== undefined && !isPromise(body.promise)) {
-    return { field: "promise", error: `\`promise\` must be one line of 1 to ${MAX_PROMISE} characters` };
+    return { field: "promise", error: `\`promise\` must be one line of 1 to ${MAX_PROMISE} characters, not all blanks, with no control character` };
   }
   if (body.under !== undefined && !isUnder(body.under)) {
-    return { field: "under", error: `\`under\` must be one line of 1 to ${MAX_UNDER} characters` };
+    return { field: "under", error: `\`under\` must be one line of 1 to ${MAX_UNDER} characters, not all blanks, with no control character` };
   }
   return {
     goal,
