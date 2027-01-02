@@ -1,6 +1,6 @@
 # CR-CRU-344 — a goal says what it means
 
-**Status:** APPROVED 2027-01-01 (user, at its gap analysis) · FILED 2026-12-28 · the look approved and the release ruled by the user, 2026-12-28
+**Status:** COMPLETED 2027-01-02 · 5 of 5 criteria met; the first review's three faults mended in the fix cycle (the board's printed lines give a value as the clients do; Escape leaves the focus where the reader took it; a card closes when a redraw takes its goal away). Left as they are: both reviews' small remarks; for a later SCRUM: `release-start` with an odd label and no commit prints a line that doesn't run · approved 2027-01-01 (user, at its gap analysis) · FILED 2026-12-28 · the look approved and the release ruled by the user, 2026-12-28
 **Type:** feature
 **Depends on:** CR-CRU-325, CR-CRU-328, CR-CRU-343
 **Release:** 1.1.0, wave 13
