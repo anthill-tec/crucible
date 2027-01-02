@@ -5385,10 +5385,14 @@
     document.addEventListener(
       "keydown",
       (e) => {
-        if (e.key !== "Escape" || goalCardOpen.rawVal === null) return;
+        const open = goalCardOpen.rawVal;
+        if (e.key !== "Escape" || open === null) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        goalCardClose(true);
+        // The focus comes back to the goal only from nothing or from the
+        // goal itself; moved on anywhere else, it stays where it is.
+        const focus = document.activeElement;
+        goalCardClose(focus === null || focus === document.body || focus === open.anchor);
       },
       true,
     );
