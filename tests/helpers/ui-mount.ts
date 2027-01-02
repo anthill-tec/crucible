@@ -186,6 +186,7 @@ function isPollRead(url: string): boolean {
 export async function mountUi(opts: UiMountOptions): Promise<void> {
   await unmountUi();
   await GlobalRegistrator.register({ url: `http://localhost${opts.pathname ?? "/"}` });
+  undoAtUnmount(holdObserverCallbacks());
   document.body.innerHTML = opts.bodyHtml ?? '<div id="app"></div>';
   uiFetchLog.length = 0;
 
@@ -239,6 +240,62 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
 
   (0, eval)(APP_JS_SRC);
   await settleReads();
+}
+
+/** The own name happy-dom gives a node's array of mutation listeners, each `{ options, callback: WeakRef }`. */
+const MUTATION_LISTENERS = "mutationListeners";
+
+/** The node's array of mutation listeners, or a throw naming what happy-dom changed. */
+function mutationListenersOf(target: Node): Array<{ callback?: { deref?: () => unknown } }> {
+  const key = Object.getOwnPropertySymbols(target).find((symbol) => symbol.description === MUTATION_LISTENERS);
+  const listeners = key === undefined ? undefined : (target as unknown as Record<symbol, unknown>)[key];
+  if (!Array.isArray(listeners)) {
+    throw new Error(`ui-mount: happy-dom's node has no ${MUTATION_LISTENERS} array any more; holdObserverCallbacks needs a look`);
+  }
+  return listeners;
+}
+
+// happy-dom holds an observer's callback by a WeakRef alone, so one garbage collection silences it for good;
+// a browser does not, so the mount holds each callback strongly from `observe` to `disconnect` or the unmount.
+function holdObserverCallbacks(): () => void {
+  const proto = globalThis.MutationObserver.prototype;
+  const shared = Object.getPrototypeOf(proto) as MutationObserver;
+  if (Object.hasOwn(proto, "observe") || !Object.hasOwn(shared, "observe") || !Object.hasOwn(shared, "disconnect")) {
+    throw new Error("ui-mount: the window's MutationObserver is no longer happy-dom's per-window subclass; holdObserverCallbacks needs a look");
+  }
+  const held = new Map<MutationObserver, Map<Node, unknown>>();
+  const observe = shared.observe;
+  const disconnect = shared.disconnect;
+  Object.defineProperty(proto, "observe", {
+    configurable: true,
+    writable: true,
+    value: function heldObserve(this: MutationObserver, target: Node, options?: MutationObserverInit): void {
+      const before = target ? new Set(mutationListenersOf(target)) : new Set();
+      observe.call(this, target, options); // a target that is no node throws here, as happy-dom says it
+      const targets = held.get(this) ?? new Map<Node, unknown>();
+      held.set(this, targets);
+      if (targets.has(target)) return; // observing the same target again only changes its options
+      const added = mutationListenersOf(target).filter((listener) => !before.has(listener));
+      const callback = added.length === 1 ? added[0].callback?.deref?.() : undefined;
+      if (typeof callback !== "function") {
+        throw new Error("ui-mount: happy-dom's observe no longer adds one listener with a WeakRef callback; holdObserverCallbacks needs a look");
+      }
+      targets.set(target, callback);
+    },
+  });
+  Object.defineProperty(proto, "disconnect", {
+    configurable: true,
+    writable: true,
+    value: function heldDisconnect(this: MutationObserver): void {
+      held.delete(this);
+      disconnect.call(this);
+    },
+  });
+  return () => {
+    Reflect.deleteProperty(proto, "observe");
+    Reflect.deleteProperty(proto, "disconnect");
+    held.clear();
+  };
 }
 
 /** What the mounted window's helpers set that does not go with the window, each to be undone. */

@@ -789,6 +789,21 @@ describe("an open card follows the table's redraw, with no scroll", () => {
     expect(expandedOn()).toEqual([]);
   });
 
+  test("a card still closes with the frame that takes its row away when a garbage collection came while it was open", async () => {
+    await mounted();
+    await actThenSettle(() => press(goalOf("CR-GC-026")));
+    expect(cardSays().goal).toBe(SPEED);
+    await settleDom({ ticks: 1 });
+    Bun.gc(true);
+    await settleDom({ ticks: 1 });
+    Bun.gc(true);
+    board.queue = boardQueue().map((entry) => (entry.cr === "CR-GC-026" ? { ...entry, release: "3.0.0" } : entry));
+    await frame("events");
+    expect(rows().some((r) => r.getAttribute("data-cr") === "CR-GC-026")).toBe(false);
+    expect(openCardGoals()).toEqual([]);
+    expect(expandedOn()).toEqual([]);
+  });
+
   test("a card whose CR names another goal now closes with the frame that took its goal away", async () => {
     await mounted();
     await actThenSettle(() => press(goalOf("CR-GC-026")));
