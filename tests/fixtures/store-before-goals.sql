@@ -1,6 +1,6 @@
 -- A store as the build before a project's goals wrote it: its schema and a few real rows.
 -- Generated once through that build's own Store and routes and dumped, its schema comments left out; never edited by hand.
-PRAGMA user_version = 36;
+PRAGMA user_version = 37;
 PRAGMA foreign_keys=OFF;
 BEGIN TRANSACTION;
 CREATE TABLE projects (
@@ -14,7 +14,7 @@ CREATE TABLE projects (
         archived_at INTEGER,
         allow_run_deletion INTEGER
       );
-INSERT INTO projects VALUES('9a0a1500-0000-4000-8000-0000009a0a15','aged-goals','backend','/tmp/aged-goals',1798798035499,NULL,NULL,NULL,NULL);
+INSERT INTO projects VALUES('9a0a1500-0000-4000-8000-0000009a0a15','aged-goals','backend','/tmp/aged-goals',1798887574795,NULL,NULL,NULL,NULL);
 CREATE TABLE agents (
         project_key TEXT NOT NULL,
         agent_id TEXT NOT NULL,
@@ -29,7 +29,7 @@ CREATE TABLE agents (
         last_outcome_at INTEGER,
         PRIMARY KEY (project_key, agent_id)
       );
-INSERT INTO agents VALUES('9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','online','','{}',1798798035500,1798798035501,'ORCHESTRATOR',NULL,NULL,NULL);
+INSERT INTO agents VALUES('9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','online','','{}',1798887574796,1798887574798,'ORCHESTRATOR',NULL,NULL,NULL);
 CREATE TABLE events (
         id TEXT PRIMARY KEY,
         project_key TEXT NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE events (
         release TEXT,
         framework TEXT
       );
-INSERT INTO events VALUES('evt-1798798035500-1','9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','lifecycle','unit',NULL,NULL,1798798035500,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'registered',NULL,NULL,'ORCHESTRATOR',0,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO events VALUES('evt-1798887574796-1','9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','lifecycle','unit',NULL,NULL,1798887574797,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'registered',NULL,NULL,'ORCHESTRATOR',0,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
 CREATE TABLE runs (
         run_id TEXT PRIMARY KEY,
         project_key TEXT NOT NULL,
@@ -154,9 +154,9 @@ CREATE TABLE queue_entries (
         lifecycle_json TEXT,
         PRIMARY KEY (project_key, cr)
       );
-INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-1','AGED-GOAL-1 title','13','[]',NULL,1798798035503,13001,'1.1.0',NULL,NULL);
-INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-2','AGED-GOAL-2 title','13','[]',NULL,1798798035505,13002,'1.1.0',NULL,NULL);
-INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-3','AGED-GOAL-3 title','13','[]',NULL,1798798035506,13003,'1.1.0',NULL,NULL);
+INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-1','AGED-GOAL-1 title','13','[]',NULL,1798887574799,13001,'1.1.0',NULL,NULL);
+INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-2','AGED-GOAL-2 title','13','[]',NULL,1798887574801,13002,'1.1.0',NULL,NULL);
+INSERT INTO queue_entries VALUES('9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-3','AGED-GOAL-3 title','13','[]',NULL,1798887574802,13003,'1.1.0',NULL,NULL);
 CREATE TABLE queue_declarations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_key TEXT NOT NULL,
@@ -167,9 +167,9 @@ CREATE TABLE queue_declarations (
         author TEXT,
         at INTEGER NOT NULL
       );
-INSERT INTO queue_declarations VALUES(1,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-1','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"at-a-glance"}}',3,'orchestrator-1',1798798035503);
-INSERT INTO queue_declarations VALUES(2,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-2','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"speed"}}',3,'orchestrator-1',1798798035505);
-INSERT INTO queue_declarations VALUES(3,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-3','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"at-a-glance"}}',3,'orchestrator-1',1798798035506);
+INSERT INTO queue_declarations VALUES(1,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-1','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"at-a-glance"}}',3,'orchestrator-1',1798887574799);
+INSERT INTO queue_declarations VALUES(2,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-2','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"speed"}}',3,'orchestrator-1',1798887574801);
+INSERT INTO queue_declarations VALUES(3,'9a0a1500-0000-4000-8000-0000009a0a15','AGED-GOAL-3','cr-plan','{"release":{"from":null,"to":"1.1.0"},"points":{"from":null,"to":3},"goal":{"from":null,"to":"at-a-glance"}}',3,'orchestrator-1',1798887574802);
 CREATE TABLE milestones (
       id TEXT PRIMARY KEY,
       project_key TEXT NOT NULL,
@@ -188,7 +188,7 @@ CREATE TABLE milestones (
       retired_at INTEGER,
       cycle_id INTEGER
     );
-INSERT INTO milestones VALUES('evt-1798798035501-2','9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','unit',NULL,1798798035501,'release','1.1.0',1798761600,NULL,'{"type":"release","label":"1.1.0","targetAt":1798761600}',NULL,NULL,NULL,NULL,NULL);
+INSERT INTO milestones VALUES('evt-1798887574798-2','9a0a1500-0000-4000-8000-0000009a0a15','orchestrator-1','unit',NULL,1798887574798,'release','1.1.0',1798761600,NULL,'{"type":"release","label":"1.1.0","targetAt":1798761600}',NULL,NULL,NULL,NULL,NULL);
 CREATE TABLE gates (
       id TEXT PRIMARY KEY,
       project_key TEXT NOT NULL,
@@ -516,6 +516,7 @@ CREATE INDEX idx_orchestrator_events_project_cycle
       ON orchestrator_events (project_key, cycle_id, at);
 CREATE INDEX idx_orchestrator_events_project_cr
       ON orchestrator_events (project_key, cr, at);
+CREATE INDEX idx_sandesh_messages_store_reply ON sandesh_messages (store, in_reply_to);
 CREATE INDEX idx_wave_budgets_project_wave
       ON wave_budgets (project_key, release, wave, id);
 CREATE INDEX idx_quota_windows_plan_name
