@@ -1798,7 +1798,9 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/goals/at-a-glance"
 ```
 
 - A promise is one line of 1 to 200 characters, what belongs under it one line
-  of 1 to 400, counted as code points and kept as written, never cut. An id is
+  of 1 to 400, each not all blanks and with no control character, as an id; a
+  line breaks at U+0085, U+2028 and U+2029 too. They are counted as code points
+  and kept as written, never cut. An id is
   text of 1 to 100 characters, not all blanks, with no control character, and is
   compared as written: `At-a-glance` is another goal than `at-a-glance`.
 - Refused with 400 naming the field: no goal or a bad id, a missing first
@@ -1820,8 +1822,10 @@ focus on it, its title is the promise in one line, with *withdrawn* in front
 where it was withdrawn. A click, Enter, Space or a tap opens its card beside it,
 framed in orange as the button is: the name, the promise, what belongs under it
 (dim), then the figures. Escape, a click or tap elsewhere, a second click,
-another goal's opening or leaving the tab closes it, and the focus stays on the
-button. A click on a goal in the table neither selects nor opens its row.
+another goal's opening or leaving the tab closes it, and the focus stays where
+it was: on the button, or where it moved on to; from nowhere, Escape brings it
+to the button. A redraw that takes the goal's button away closes its card. A
+click on a goal in the table neither selects nor opens its row.
 
 - **The figures** are of the queue the page holds, for the release on show:
   `1.1.0: 7 CRs, 47 points, 21 merged`. They count the CRs of that release that
